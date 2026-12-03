@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { runToolRounds } from "../src/rounds.ts";
+import { runToolRounds, streamedToolRounds } from "../src/rounds.ts";
 
 it("joins safe calls in model order, waits before a write and offers a tool-free final turn", async () => {
   const log: string[] = [];
@@ -78,3 +78,87 @@ it("does not execute calls returned when tools were disabled", async () => {
   await expect(rounds.next()).rejects.toThrow(/no tools/);
   expect(ran).toBe(false);
 });
+
+it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])("refuses a model turn limit of %s", (n) => {
+  expect(() => streamedToolRounds(n)).toThrow(RangeError);
+});
+
+it("streams both phases in order and stops even when the last tool asks to continue", async () => {
+  const rounds = streamedToolRounds(2)(
+    async function* () {
+      yield "model";
+      return "tools";
+    },
+    async function* (lastTurn) {
+      yield `tools:${lastTurn}`;
+      return "continue";
+    },
+  );
+  for (const value of ["model", "tools:false", "model", "tools:true"]) {
+    expect(await rounds.next()).toEqual({ done: false, value });
+  }
+  expect(await rounds.next()).toEqual({ done: true, value: "finish" });
+});
+
+it.each(["finish", "interrupt"] as const)("honors %s from either phase", async (stop) => {
+  const drive = streamedToolRounds(2);
+  async function* end() {
+    yield "last update";
+    return stop;
+  }
+  const modelEnds = drive(end, () => {
+    throw new Error("unexpected tool call");
+  });
+  expect(await modelEnds.next()).toEqual({ done: false, value: "last update" });
+  expect(await modelEnds.next()).toEqual({ done: true, value: stop });
+
+  const toolsEnd = drive(async function* () {
+    yield "model";
+    return "tools";
+  }, end);
+  await toolsEnd.next();
+  expect(await toolsEnd.next()).toEqual({ done: false, value: "last update" });
+  expect(await toolsEnd.next()).toEqual({ done: true, value: stop });
+});
+
+it.each([
+  ["model", "return"],
+  ["model", "throw"],
+  ["tools", "return"],
+  ["tools", "throw"],
+] as const)(
+  "forwards an early close in %s via %s without starting more work",
+  async (phase, method) => {
+    const stopped = new Error("reader stopped");
+    const log: string[] = [];
+    async function* stream<Next extends string>(name: string, next: Next) {
+      log.push(name);
+      try {
+        yield name;
+      } catch (error) {
+        expect(error).toBe(stopped);
+        log.push("caught");
+        throw error;
+      } finally {
+        log.push(`closed ${name}`);
+      }
+      return next;
+    }
+    const rounds = streamedToolRounds(2)(
+      () => stream("model", "tools"),
+      () => stream("tools", "continue"),
+    );
+    expect(log).toEqual([]);
+    await rounds.next();
+    if (phase === "tools") await rounds.next();
+    if (method === "throw") await expect(rounds.throw(stopped)).rejects.toBe(stopped);
+    else expect(await rounds.return("interrupt")).toEqual({ done: true, value: "interrupt" });
+    expect((await rounds.next()).done).toBe(true);
+    expect(log).toEqual([
+      ...(phase === "tools" ? ["model", "closed model"] : []),
+      phase,
+      ...(method === "throw" ? ["caught"] : []),
+      `closed ${phase}`,
+    ]);
+  },
+);

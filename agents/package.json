@@ -1,6 +1,6 @@
 {
   "name": "@providerkit/agents",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "An experimental, provider-independent agent loop with tools and resumable checkpoints.",
   "type": "module",
   "license": "MIT",
