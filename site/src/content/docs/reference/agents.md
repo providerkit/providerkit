@@ -1,23 +1,24 @@
 ---
 title: Agents API
-description: Public entry points in @providerkit/agents 0.4.0, grouped by the work they do.
+description: Public entry points in @providerkit/agents 0.4.3, grouped by the work they do.
 ---
 
-These signatures match the experimental **@providerkit/agents 0.4.0** release. Use Core
-`^0.35.1`. [Start with the offline quickstart](/agents/getting-started/) or
+These signatures match the experimental **@providerkit/agents 0.4.3** release. Use Core
+`^0.35.1` or `^0.36.0`. [Start with the offline quickstart](/agents/getting-started/) or
 [browse generated exports](/reference/agents/readme/).
 
-| Import path                             | Use                                                                       |
-| --------------------------------------- | ------------------------------------------------------------------------- |
-| `@providerkit/agents`                   | Agents, requests, specialists, sessions and host-backed memory            |
-| `@providerkit/agents/runs`              | Bind execution to an existing host run service                            |
-| `@providerkit/agents/workflow`          | Saved workflow steps and typed child execution                            |
-| `@providerkit/agents/code-mode`         | Bounded programs over registered tools                                    |
-| `@providerkit/agents/code-mode/quickjs` | Optional QuickJS driver                                                   |
-| `@providerkit/agents/a2a`               | Remote agents, serving, protocol codecs and explicit signing/push helpers |
-| `@providerkit/agents/mcp`               | Recorded, allowlisted MCP tools                                           |
-| `@providerkit/agents/evals`             | Offline scoring, scenarios, mocks and explicit model judges               |
-| `@providerkit/agents/otel`              | Optional execution tracing composed with Core provider spans              |
+| Import path                             | Use                                                                                                     |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `@providerkit/agents`                   | Agents, requests, specialists, sessions and host-backed memory                                          |
+| `@providerkit/agents/rounds`            | [Run model and tool rounds without a new session](/agents/tools/#run-tool-rounds-without-a-new-session) |
+| `@providerkit/agents/runs`              | Bind execution to an existing host run service                                                          |
+| `@providerkit/agents/workflow`          | Saved workflow steps and typed child execution                                                          |
+| `@providerkit/agents/code-mode`         | Bounded programs over registered tools                                                                  |
+| `@providerkit/agents/code-mode/quickjs` | Optional QuickJS driver                                                                                 |
+| `@providerkit/agents/a2a`               | Remote agents, serving, protocol codecs and explicit signing/push helpers                               |
+| `@providerkit/agents/mcp`               | Recorded, allowlisted MCP tools                                                                         |
+| `@providerkit/agents/evals`             | Offline scoring, scenarios, mocks and explicit model judges                                             |
+| `@providerkit/agents/otel`              | Optional execution tracing composed with Core provider spans                                            |
 
 ## Optional peers
 
