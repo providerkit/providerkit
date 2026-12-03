@@ -52,6 +52,18 @@ from another version is refused rather than resumed under different rules.
 
 Each call supplies `run()` and can opt into running beside its neighbors with `canRunConcurrently()`. Check permission in `run()` even for a read. `record(results)` receives results in the order the model asked for them. After the last tool round the model gets one call without tools. A limit of zero starts there. Closing the iterator while reading text closes the model stream. Nothing is retried or saved by this helper.
 
+## Stream tool progress
+
+Use `streamedToolRounds` from `@providerkit/agents/rounds` when your tools also yield updates. Set the maximum number of model calls, including the last one:
+
+```ts
+const run = streamedToolRounds(3);
+```
+
+`run(model, tools)` reads one async generator at a time. Both can yield updates to the reader. Return `"tools"` from `model()` to start `tools(lastTurn)`. Return `"continue"` from `tools` to ask the model again. On the last allowed turn, `lastTurn` is `true` and `"continue"` ends the run with `"finish"`. There is no extra model call.
+
+Either generator can return `"finish"` or `"interrupt"` to end the run with that result. If the reader closes the stream partway through either phase, the active generator can clean up in `finally`. No new phase starts.
+
 ## Model settings
 
 Give the agent an output ceiling, especially on services that reserve the whole context window

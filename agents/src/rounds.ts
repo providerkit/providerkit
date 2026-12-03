@@ -44,3 +44,22 @@ export async function* runToolRounds<Delta, Answer, Result>(
     await turn.record(results);
   }
 }
+
+/** Stream both model output and tool progress. The limit counts model turns, including the last. */
+export function streamedToolRounds(maxModelTurns: number) {
+  if (!Number.isSafeInteger(maxModelTurns) || maxModelTurns < 1)
+    throw new RangeError("maxModelTurns must be a positive safe integer.");
+
+  return async function* <Delta>(
+    model: () => AsyncGenerator<Delta, "tools" | "finish" | "interrupt">,
+    tools: (lastTurn: boolean) => AsyncGenerator<Delta, "continue" | "finish" | "interrupt">,
+  ): AsyncGenerator<Delta, "finish" | "interrupt"> {
+    for (let turn = 1; turn <= maxModelTurns; turn++) {
+      const reply = yield* model();
+      if (reply !== "tools") return reply;
+      const result = yield* tools(turn === maxModelTurns);
+      if (result !== "continue") return result;
+    }
+    return "finish";
+  };
+}
