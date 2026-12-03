@@ -4,6 +4,7 @@ import starlight from "@astrojs/starlight";
 import starlightLlmsTxt from "starlight-llms-txt";
 import { createStarlightTypeDocPlugin } from "starlight-typedoc";
 import { defineConfig, passthroughImageService } from "astro/config";
+import sitePackage from "./package.json" with { type: "json" };
 
 const REPO = "https://github.com/providerkit/providerkit";
 const DESCRIPTION =
@@ -42,9 +43,9 @@ export default defineConfig({
           projectName: "providerkit",
           description: DESCRIPTION,
           details: [
-            "- Core 0.35.1 calls providers and handles their failures. Its main entry is fetch-only with no runtime dependencies.",
-            "- Agents 0.4.0 runs agents and workflows using Core. The host owns authorization, storage and retention.",
-            "- React 0.2.0 provides chat hooks and optional components. Its portable protocol works with an app's own state owner.",
+            `- Core ${sitePackage.dependencies["@providerkit/core"]} calls providers and handles their failures. Its main entry is fetch-only with no runtime dependencies.`,
+            `- Agents ${sitePackage.dependencies["@providerkit/agents"]} runs agents and workflows using Core. The host owns authorization, storage and retention.`,
+            `- React ${sitePackage.dependencies["@providerkit/react"]} provides chat hooks and optional components. Its portable protocol works with an app's own state owner.`,
             "- Native 0.1.0 pairs with React for phone chat over your app's stream reader, storage and NativeWind classes.",
             "- Start at https://providerkit.dev/start/ to choose a package.",
             "- Error remedies and flags are data at https://providerkit.dev/kinds.json.",
@@ -96,6 +97,9 @@ export default defineConfig({
             "../core/src/otel.ts",
             "../core/src/zod.ts",
             "../core/src/decisions.ts",
+            "../core/src/embeddings.ts",
+            "../core/src/images.ts",
+            "../core/src/video.ts",
             "../core/src/speech.ts",
             "../core/src/transcription.ts",
             "../core/src/auth/index.ts",
@@ -108,6 +112,7 @@ export default defineConfig({
         agentsTypeDoc({
           entryPoints: [
             "../agents/src/index.ts",
+            "../agents/src/rounds.ts",
             "../agents/src/runs.ts",
             "../agents/src/mcp.ts",
             "../agents/src/evals.ts",

@@ -25,6 +25,30 @@ Unmarked tools run serially. Parallel execution needs both `isConcurrencySafe` o
 permission from the host. `isReadOnly` is a claim you make about the real implementation, not a
 promise inferred from its name.
 
+## Run tool rounds without a new session
+
+If your app already saves the conversation, `@providerkit/agents/rounds` can run the loop without
+keeping another copy. Use `runToolRounds` when each tool returns one result. After the last allowed
+round of tools, the model gets one call to answer with tools turned off.
+
+Use `streamedToolRounds` when a tool reports progress before it finishes:
+
+```ts
+import { streamedToolRounds } from "@providerkit/agents/rounds";
+
+const run = streamedToolRounds(3); // At most three model calls, including the last one.
+```
+
+Pass two async generators to `run(model, tools)`. Yield an update from either one to send it to
+the reader. Return `"tools"` from `model()` to start `tools(lastTurn)`. Return `"continue"` from
+`tools` to ask the model again. On the last turn, `lastTurn` is `true` and `"continue"` ends the
+run without an extra call. Either phase can return `"finish"` or `"interrupt"`.
+
+Your app still checks permission before each tool runs. To stop work in progress, abort the
+signal shared by the model and tools, and check `signal.throwIfAborted()` before starting each
+tool. Closing the iterator at a `yield` stops the loop there. If `next()` is already pending,
+`return()` waits behind it; it does not cancel the operation.
+
 ## Make the model call one tool first
 
 ```ts

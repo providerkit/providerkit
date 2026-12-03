@@ -4,6 +4,7 @@ description: Call models, run agents and build chat screens in TypeScript. Choos
 template: splash
 ---
 
+import sitePackage from "../../../package.json";
 import TaskExample from "../../components/TaskExample.tsx";
 
 <div class="foundation-home">
@@ -29,8 +30,8 @@ import TaskExample from "../../components/TaskExample.tsx";
         Call a model, stream its answer and handle failures. Keep your own agent loop, or use ours.
       </p>
       <p class="package-detail">
-        0.35.1. Chat, hosted tools, speech, transcription and opt-in tracing. The main entry has no
-        runtime dependencies.
+        {sitePackage.dependencies["@providerkit/core"]}. Use separate imports for images, video,
+        embeddings and audio. The main entry has no runtime dependencies.
       </p>
       <p class="masthead-actions">
         <a href="/guides/getting-started/">Make your first call</a>
@@ -49,8 +50,8 @@ import TaskExample from "../../components/TaskExample.tsx";
         can check.
       </p>
       <p class="package-detail">
-        0.4.0, experimental. Requests and saved steps share the same execution limits. Your host
-        owns storage.
+        {sitePackage.dependencies["@providerkit/agents"]}, experimental. Requests and saved steps
+        share the same execution limits. Your host owns storage.
       </p>
       <p class="masthead-actions">
         <a href="/agents/getting-started/">Run an agent offline</a>
@@ -66,8 +67,8 @@ import TaskExample from "../../components/TaskExample.tsx";
     <div>
       <p>Chat state, hooks and optional components for an app's conversation screen.</p>
       <p class="package-detail">
-        0.2.0, experimental. Use hooks or plain-data components with your app's transport and
-        styles, or pair with Native 0.1.0 on phones.
+        {sitePackage.dependencies["@providerkit/react"]}, experimental. Use hooks or plain-data
+        components with your app's transport and styles, or pair with Native 0.1.0 on phones.
       </p>
       <p class="masthead-actions">
         <a href="/react/getting-started/">Add a chat screen</a>

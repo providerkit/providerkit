@@ -1,9 +1,9 @@
 ---
 title: Core API
-description: Import paths and generated signatures for @providerkit/core 0.35.1.
+description: Import paths and generated signatures for @providerkit/core 0.36.7.
 ---
 
-These signatures describe **@providerkit/core 0.35.1**. Start with the
+These signatures describe **@providerkit/core 0.36.7**. Start with the
 [quickstart](/guides/getting-started/) for a working provider call.
 
 | Import path                       | Exports                                                                                                      |
@@ -13,6 +13,9 @@ These signatures describe **@providerkit/core 0.35.1**. Start with the
 | `@providerkit/core/otel`          | [withProviderTracing](/reference/core/otel/functions/withprovidertracing/)                                   |
 | `@providerkit/core/zod`           | [Zod tool helpers](/reference/core/zod/functions/zodtool/)                                                   |
 | `@providerkit/core/decisions`     | [Decision models](/guides/decisions/)                                                                        |
+| `@providerkit/core/embeddings`    | [Turn text into vectors for search](/reference/core/embeddings/functions/creategeminiembeddingprovider/)     |
+| `@providerkit/core/images`        | [Generate images without a chat](/reference/core/images/functions/createopenaiimageprovider/)                |
+| `@providerkit/core/video`         | [Read a video with Gemini](/reference/core/video/functions/creategeminivideoprovider/)                       |
 | `@providerkit/core/speech`        | [Speech synthesis](/guides/speech/)                                                                          |
 | `@providerkit/core/transcription` | [Audio transcription](/guides/transcription/)                                                                |
 | `@providerkit/core/auth`          | [Sign-in and token refresh](/guides/auth/)                                                                   |
