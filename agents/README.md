@@ -62,7 +62,9 @@ const run = streamedToolRounds(3);
 
 `run(model, tools)` reads one async generator at a time. Both can yield updates to the reader. Return `"tools"` from `model()` to start `tools(lastTurn)`. Return `"continue"` from `tools` to ask the model again. On the last allowed turn, `lastTurn` is `true` and `"continue"` ends the run with `"finish"`. There is no extra model call.
 
-Either generator can return `"finish"` or `"interrupt"` to end the run with that result. If the reader closes the stream partway through either phase, the active generator can clean up in `finally`. No new phase starts.
+Either generator can return `"finish"` or `"interrupt"` to end the run with that result. If you stop at a `yield`, before asking for the next update, closing the iterator lets the active generator clean up in `finally` without starting the next phase.
+
+If a `next()` call is still pending, `return()` waits its turn. A model that returns `"tools"` before yielding another update can start the tool phase even after you request closure. To cancel work in progress, abort your host's `AbortController` before closing the iterator. Pass its signal to the model request and any tools that support cancellation. Check `signal.throwIfAborted()` before starting each tool.
 
 ## Model settings
 
