@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ProviderError } from "../src/errors.ts";
 import {
   createElevenLabsSpeechProvider,
+  listElevenLabsModels,
   listElevenLabsVoices,
   SpeechError,
 } from "../src/speech.ts";
@@ -356,5 +357,58 @@ describe("listElevenLabsVoices", () => {
     await expect(listElevenLabsVoices({ apiKey: "bad", fetchImpl })).rejects.toMatchObject({
       kind: "auth",
     });
+  });
+});
+
+describe("listElevenLabsModels", () => {
+  it("lists text-to-speech models with their languages and skips non-TTS entries", async () => {
+    const { calls, fetchImpl } = fake(() =>
+      Response.json([
+        {
+          model_id: "eleven_multilingual_v2",
+          name: "Eleven Multilingual v2",
+          can_do_text_to_speech: true,
+          languages: [{ language_id: "en" }, { language_id: "pt" }, { language_id: "en" }],
+        },
+        {
+          model_id: "scribe_v1",
+          name: "Scribe",
+          can_do_text_to_speech: false,
+        },
+        {
+          model_id: "eleven_flash_v2_5",
+          can_do_text_to_speech: true,
+        },
+      ]),
+    );
+    const models = await listElevenLabsModels({ apiKey: "sk_test", fetchImpl });
+    expect(models).toEqual([
+      { id: "eleven_multilingual_v2", name: "Eleven Multilingual v2", languages: ["en", "pt"] },
+      { id: "eleven_flash_v2_5", name: "eleven_flash_v2_5", languages: [] },
+    ]);
+    expect(calls[0]!.url).toBe("https://api.elevenlabs.io/v1/models");
+    expect((calls[0]!.init?.headers as Record<string, string> | undefined)?.["xi-api-key"]).toBe(
+      "sk_test",
+    );
+    expect(calls[0]!.init?.redirect).toBe("error");
+  });
+
+  it("refuses an invalid key before any request, redacts 401 errors and rejects non-arrays", async () => {
+    const { calls, fetchImpl } = fake(() => new Response("[]"));
+    await expect(listElevenLabsModels({ apiKey: "sk\nbad", fetchImpl })).rejects.toMatchObject({
+      kind: "auth",
+      code: "key_invalid",
+    });
+    expect(calls).toHaveLength(0);
+
+    const badKey = fake(() => failure(401, "invalid_api_key"));
+    await expect(
+      listElevenLabsModels({ apiKey: "bad", fetchImpl: badKey.fetchImpl }),
+    ).rejects.toMatchObject({ kind: "auth" });
+
+    const malformed = fake(() => Response.json({ models: [] }));
+    await expect(
+      listElevenLabsModels({ apiKey: "sk", fetchImpl: malformed.fetchImpl }),
+    ).rejects.toMatchObject({ kind: "invalid", code: "models_response_invalid" });
   });
 });

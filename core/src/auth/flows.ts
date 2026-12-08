@@ -22,6 +22,11 @@ import {
   type Credential,
 } from "./oauth.ts";
 import { pollDeviceToken, requestDeviceCode, type DeviceEndpoint } from "./device.ts";
+import {
+  ANTIGRAVITY_DAILY_API,
+  ANTIGRAVITY_IDE_USER_AGENT,
+  ANTIGRAVITY_PROD_API,
+} from "../providers/antigravity.ts";
 
 /** What the user must do on the vendor's page to finish signing in. */
 export interface SignInPrompt {
@@ -601,11 +606,10 @@ const ANTIGRAVITY = {
   authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
   tokenUrl: "https://oauth2.googleapis.com/token",
   redirectUri: "http://127.0.0.1:51121/callback",
-  prodApi: "https://cloudcode-pa.googleapis.com",
-  dailyApi: "https://daily-cloudcode-pa.googleapis.com",
+  prodApi: ANTIGRAVITY_PROD_API,
+  dailyApi: ANTIGRAVITY_DAILY_API,
   apiVersion: "v1internal",
-  ideUserAgent:
-    "antigravity/ide/2.5.5 (os_type=windows; arch=amd64; aidev_client; auth_method=oauth)",
+  ideUserAgent: ANTIGRAVITY_IDE_USER_AGENT,
   scopes: [
     "https://www.googleapis.com/auth/cloud-platform",
     "https://www.googleapis.com/auth/userinfo.email",

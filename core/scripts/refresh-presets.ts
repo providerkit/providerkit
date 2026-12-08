@@ -67,10 +67,10 @@ async function main() {
       driftCount++;
     }
 
-    // Check if any listed model is missing
-    for (const m of preset.models ?? []) {
+    // Check if any rotation model is missing
+    for (const m of preset.rotation ?? []) {
       if (!remoteModels.has(m)) {
-        console.warn(`[WARN] ${id}: model "${m}" not in catalog.`);
+        console.warn(`[WARN] ${id}: rotation model "${m}" not in catalog.`);
       }
     }
   }

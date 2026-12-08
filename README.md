@@ -147,10 +147,11 @@ and routes `claude-`, `gpt-`, `grok-`, `muse-`, `gemini-` and `qwen` models to t
 each family uses. You can also sign in with `createAuthFlow("opencode-zen", host)` from
 `@providerkit/core/auth`.
 
-`antigravity` serves Google Cloud Code Assist over OAuth (`gemini-4-argon`,
-`gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.1-pro`, `claude-opus-5-5`,
-`claude-sonnet-5-5`). Sign in with `createAuthFlow("antigravity", host)` to discover the
-Cloud Code Assist project and hand the token source to `withToken` or `createRegistry`.
+`antigravity` serves Google Cloud Code Assist over OAuth. Sign in with
+`createAuthFlow("antigravity", host)` to discover the Cloud Code Assist project, call
+`listAntigravityModels(credential)` (or `listModels({ preset: "antigravity", ... })`) to read
+the account's live model catalog, and hand the token source to `withToken` or `createRegistry`.
+Presets do not ship hardcoded model lists; call `listModels` against the live endpoint instead.
 
 ### Tools
 

@@ -56,6 +56,13 @@ export interface ElevenLabsVoice {
   languages: string[];
 }
 
+/** A text-to-speech model returned by ElevenLabs `GET /v1/models`. */
+export interface ElevenLabsModel {
+  id: string;
+  name: string;
+  languages: string[];
+}
+
 export function createElevenLabsSpeechProvider(config: ElevenLabsSpeechConfig): SpeechProvider {
   const provider = "speech:elevenlabs";
   const model = config.model ?? ELEVENLABS_DEFAULT_MODEL;
@@ -239,4 +246,65 @@ export async function listElevenLabsVoices(config: {
     token = next;
   }
   return voices.slice(0, max);
+}
+
+/**
+ * The text-to-speech models an ElevenLabs key can use, through `GET /v1/models`.
+ * Filters to entries with `can_do_text_to_speech: true`. Throws a redacted `ProviderError`.
+ */
+export async function listElevenLabsModels(config: {
+  apiKey: string;
+  baseUrl?: string;
+  signal?: AbortSignal;
+  fetchImpl?: FetchLike;
+}): Promise<ElevenLabsModel[]> {
+  const provider = "speech:elevenlabs";
+  if (!HEADER_SAFE.test(config.apiKey))
+    throw new ProviderError(
+      provider,
+      "auth",
+      `${provider}: the API key is empty or holds a character that cannot be sent in a header. Paste the key again`,
+      { code: "key_invalid", shouldRetry: false },
+    );
+  const baseUrl = config.baseUrl ?? DEFAULT_BASE;
+  const rawList = await withDeadline(provider, PAGE_TIMEOUT_MS, config.signal, (signal) =>
+    getJson({
+      url: apiUrl(baseUrl, "/v1/models"),
+      headers: { "xi-api-key": config.apiKey },
+      provider,
+      redirect: "error",
+      signal,
+      ...(config.fetchImpl ? { fetchImpl: config.fetchImpl } : {}),
+    }),
+  ).catch((error: unknown) => {
+    throw redacted(provider, baseUrl, error);
+  });
+  if (!Array.isArray(rawList)) {
+    throw new ProviderError(
+      provider,
+      "invalid",
+      `${provider}: returned an invalid model list. Fetch the list again.`,
+      { code: "models_response_invalid", shouldRetry: false },
+    );
+  }
+  const models: ElevenLabsModel[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawList) {
+    const entry = asRecord(raw);
+    if (entry?.can_do_text_to_speech !== true) continue;
+    const id = typeof entry.model_id === "string" ? entry.model_id.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const name = typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : id;
+    const rawLanguages = Array.isArray(entry.languages) ? entry.languages : [];
+    const languages = [
+      ...new Set(
+        rawLanguages
+          .map((lang) => asRecord(lang)?.language_id)
+          .filter((code): code is string => typeof code === "string" && code.length > 0),
+      ),
+    ];
+    models.push({ id, name, languages });
+  }
+  return models;
 }

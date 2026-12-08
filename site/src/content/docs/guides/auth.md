@@ -51,9 +51,13 @@ each new provider makes up its own, so the backend sees every call as a new sess
 prompt cache misses. Pick one id and pass it each time:
 `createPresetProvider("chatgpt", { ...auth, instanceSessionId })`.
 
-`createAuthFlow` takes `chatgpt`, `kimi-plan`, `grok`, `github-copilot`, `meta` or `openrouter`.
-ChatGPT and OpenRouter send the user through a redirect, so they call your `captureRedirect`. The
-others show a code and call your `openUrl` with the approval page.
+`createAuthFlow` takes `antigravity`, `chatgpt`, `kimi-plan`, `grok`, `github-copilot`, `meta`,
+`opencode-zen` or `openrouter`. Antigravity, ChatGPT and OpenRouter send the user through a
+redirect, so they call your `captureRedirect`. The others show a code and call your `openUrl` with
+the approval page.
+
+To read the signed-in account's live model catalog instead of hardcoding model ids, call
+`listAntigravityModels(credential)`, `listChatGPTModels(credential)` or `listModels({ preset, apiKey })`.
 
 ## What `getToken` does
 
