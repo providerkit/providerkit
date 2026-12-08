@@ -2040,6 +2040,10 @@ run never prices a saved call again, even when your prices change by time of day
 `costUsd` and no `priceModelCall` is refused with a TypeError before it starts or resumes. A
 helper's `prepare` may give one helper a lower `costUsd`.
 
+A background run has no `host` of yours, so give the price to the binding instead:
+`createBackgroundAgent({ ..., priceModelCall })`. `start` and every worker segment use it. It
+sees only the call, never the owner, so it does not belong in `policy`.
+
 A tool that pays for something outside the model calls, such as a paid search or a model it calls
 itself, reports the amount with `reportCost` on its context:
 

@@ -703,6 +703,42 @@ describe("background binding on local Postgres", () => {
     }
   });
 
+  it("prices model calls from the binding, so limits.costUsd stops a background run", async () => {
+    const model = fake((turn) => (turn === 0 ? call("read") : answer("done")));
+    const agent = defineAgent({
+      ...base,
+      provider: model.provider,
+      tools: [
+        defineTool({
+          name: "read",
+          description: "Read",
+          inputSchema: { type: "object" },
+          run: async () => "read",
+        }),
+      ],
+      limits: { costUsd: 0.05 },
+    });
+    await expect(bind(agent).start("alice", "Read")).rejects.toThrow(/priceModelCall/);
+
+    const priceModelCall = vi.fn(() => 0.05);
+    const background = createBackgroundAgent({
+      agent,
+      kind: "test",
+      runs,
+      enqueue,
+      policy: closedPolicy,
+      priceModelCall,
+    });
+    const { id } = await background.start("alice", "Read");
+    expect(await runs.drive(id, background.handlers)).toBe("succeeded");
+    expect((await background.read("alice", id)).outcome).toMatchObject({
+      status: "limited",
+      limit: "costUsd",
+    });
+    expect(priceModelCall).toHaveBeenCalled();
+    expect(model.calls()).toBe(1);
+  });
+
   it("refuses remote database URLs and URL overrides", () => {
     expect(() => localDatabase("postgresql://postgres@example.com/providerkit_agents")).toThrow(
       /loopback/,

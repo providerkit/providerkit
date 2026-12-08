@@ -125,6 +125,10 @@ interface BackgroundBase {
   historyLimit?: number;
   /** Runs once in `start`, before the run is saved. See RunOptions.prepareHistory. */
   prepareHistory?: RunOptions["prepareHistory"];
+  /** Prices each model call in USD, as `host.priceModelCall` does for a foreground run. A run
+   * whose agent, or any agent under it, sets `limits.costUsd` needs it: `start` refuses that run
+   * without it. It sees only the call, so it belongs to the binding, not to the per-run policy. */
+  priceModelCall?: AgentHost["priceModelCall"];
 }
 
 /** Server-side: the snapshot holds the whole conversation, prompts and tool data. Send a
@@ -240,6 +244,10 @@ function bindBackground<I, R extends NodeOutcome>(
   checkOptions({ historyLimit, prepareHistory });
   if (options.memory !== undefined && typeof options.memory !== "function")
     throw new TypeError("The memory option must be a trusted owner-to-binding factory.");
+  const { priceModelCall } = options;
+  if (priceModelCall !== undefined && typeof priceModelCall !== "function")
+    throw new TypeError("priceModelCall must be a function.");
+  const pricing = priceModelCall ? { priceModelCall } : undefined;
   async function memoryFor(owner: string, signal: AbortSignal) {
     return options.memory
       ? readMemoryBinding(await untilAbort(Promise.resolve(options.memory(owner)), signal))
@@ -444,6 +452,7 @@ function bindBackground<I, R extends NodeOutcome>(
     if (run.resumed) await progress.resync(run.crashes);
     const parents = new Map<string, BackgroundWorker>([[snapshot.runId, run]]);
     const host: AgentHost & { authorizeResume: BackgroundPolicy["authorizeResume"] } = {
+      ...pricing,
       progress,
       authorizeResume(saved) {
         run.signal.throwIfAborted();
@@ -602,7 +611,15 @@ function bindBackground<I, R extends NodeOutcome>(
       const memory = await memoryFor(owner, signal);
       const snapshot = await runtime.open(
         input,
-        { ...start, memory, session, historyLimit, prepareHistory, signal },
+        {
+          ...start,
+          memory,
+          session,
+          historyLimit,
+          prepareHistory,
+          signal,
+          ...(pricing ? { host: pricing } : {}),
+        },
         start.runId ?? crypto.randomUUID(),
       );
       signal.throwIfAborted();
