@@ -2,6 +2,18 @@
 
 All notable changes to `@providerkit/core` will be documented in this file.
 
+## [0.37.0] - 2026-12-08
+
+### Added
+
+- `listModels(config)` fetches live model catalogs across every wire shape: ChatGPT Codex (`GET /models`), Google Antigravity (`POST /v1internal:fetchAvailableModels`), Anthropic and Claude OAuth (`GET /v1/models` with pagination), native Gemini (`GET /v1beta/models` with pagination and modality filtering), GitHub Copilot (`GET /models` with tool-call and picker policy filters), and OpenAI-compatible hosted or local endpoints. It never falls back to static model ids.
+- `listAntigravityModels(credential, options)` in `@providerkit/core/auth` queries Google Antigravity's Cloud Code Assist catalog (`daily` with fallback to `prod` on 403/404/5xx or transport errors, never on 401 or cancellation) and returns the account's exact wire model ids. `ANTIGRAVITY_CLI_USER_AGENT` and `ANTIGRAVITY_IDE_USER_AGENT` are exported from `@providerkit/core` for hosts (such as MV3 extensions) that stamp `User-Agent` through browser network rules.
+- `listElevenLabsModels(config)` in `@providerkit/core/speech` fetches the live text-to-speech models available to an ElevenLabs API key via `GET /v1/models`.
+
+### Changed
+
+- Removed hardcoded `models` arrays from `PROVIDER_PRESETS` (including `speech.models` and `transcription.models`) and removed `defaultModel` and the static wire-model alias map from `antigravity`. Pass live wire model ids returned by `listModels` or `listAntigravityModels` instead. `antigravityUserAgent` now picks the CLI user agent for any `gemini-*-argon*` wire id instead of one pinned name.
+
 ## [0.36.7] - 2026-11-26
 
 - On Gemini, set `jsonMode: true` to ask for JSON without a schema when no tools are offered. Set `reportModelVersion: true` to read the model version Gemini reports from the finish chunk's `source`. Both options are off by default.

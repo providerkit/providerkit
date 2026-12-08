@@ -432,7 +432,11 @@ describe("the other flows", () => {
       refresh: async (c) => c,
     });
     const provider = withToken(source, (auth) =>
-      createPresetProvider("antigravity", { ...auth, fetchImpl: modelFetch }),
+      createPresetProvider("antigravity", {
+        ...auth,
+        model: "gemini-4-argon-high",
+        fetchImpl: modelFetch,
+      }),
     );
     for await (const _ of provider.createStream([{ role: "user", content: "hi" }], [])) void _;
     const sentBody = JSON.parse(String(modelFetch.mock.calls[0]?.[1]?.body));

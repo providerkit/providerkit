@@ -54,6 +54,12 @@ export * from "./capability.ts";
 export * from "./attribution.ts";
 export * from "./presets.ts";
 export {
+  listModels,
+  type ListedModel,
+  type ListModelsConfig,
+  type ModelModality,
+} from "./models.ts";
+export {
   createAnthropicProvider,
   toAnthropicMessages,
   type AnthropicConfig,
@@ -75,6 +81,8 @@ export {
 export {
   createGeminiProvider,
   toGeminiContents,
+  ANTIGRAVITY_CLI_USER_AGENT,
+  ANTIGRAVITY_IDE_USER_AGENT,
   antigravityUserAgent,
   antigravitySessionId,
   resolveAntigravityWireModel,

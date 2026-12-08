@@ -556,7 +556,7 @@ describe("opencode-go — the session header", () => {
       const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
       const provider = createPresetProvider("antigravity", {
         apiKey: "tok",
-        model: "gemini-4-argon",
+        model: "gemini-4-argon-high",
         projectId: "proj-123",
         fetchImpl,
       });
@@ -620,6 +620,21 @@ describe("opencode-go — the session header", () => {
         "https://cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse",
       ]);
     });
+
+    it("requires a live model id instead of carrying a static default", () => {
+      expect(() => createPresetProvider("antigravity", { apiKey: "tok" })).toThrow(/defaultModel/);
+    });
+  });
+
+  it("ships no hardcoded model catalogs on presets", () => {
+    for (const id of PRESET_IDS) {
+      const preset: ProviderPreset = PROVIDER_PRESETS[id];
+      expect(preset, id).not.toHaveProperty("models");
+      if (preset.speech) expect(preset.speech, `${id}.speech`).not.toHaveProperty("models");
+      if (preset.transcription) {
+        expect(preset.transcription, `${id}.transcription`).not.toHaveProperty("models");
+      }
+    }
   });
 
   it("only chatgpt replays reasoning", () => {
@@ -921,8 +936,7 @@ describe("provider presets: speech rows", () => {
       expect(JSON.parse(String(init?.body)).model).toBe(spec.defaultModel ?? "test-model");
     });
 
-    it(`${id}: a default is one of the listed values`, () => {
-      if (spec.defaultModel && spec.models) expect(spec.models).toContain(spec.defaultModel);
+    it(`${id}: a default voice is one of the listed values`, () => {
       if (spec.defaultVoice && spec.voices) expect(spec.voices).toContain(spec.defaultVoice);
       expect(spec.voices ? new Set(spec.voices).size : 0).toBe(spec.voices?.length ?? 0);
       expect(["openai", "gemini"]).toContain(spec.shape);
@@ -997,15 +1011,6 @@ describe("provider presets: speech rows", () => {
     ];
     expect([...PROVIDER_PRESETS.google.speech.voices].sort()).toEqual(google);
     expect([...PROVIDER_PRESETS.openai.speech.voices].sort()).toEqual(openai);
-  });
-
-  it("lists only Google speech models that have run, or share the live one's generation", () => {
-    // The two older ids answer in other ways (headerless PCM by default). They return
-    // here only after the probe has run them.
-    expect(PROVIDER_PRESETS.google.speech.models).toEqual([
-      "gemini-3.8-flash-tts",
-      "gemini-3.8-flash-lite-tts",
-    ]);
   });
 
   it("gives a sign-in preset no speech row: no speech endpoint is known to take a plan token", () => {

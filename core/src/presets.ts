@@ -10,9 +10,10 @@
  * token; `@providerkit/core/auth` is how to get and renew one).
  *
  * Sources: the coding-plan endpoints and auth quirks are measured
- * (tabrunner's extension + this repo's adopters, 2026-09); the model lists
- * are representative, not exhaustive. Every adapter takes a per-call model,
- * so a missing id costs nothing.
+ * (tabrunner's extension + this repo's adopters, 2026-09). Model catalogs are
+ * intentionally absent: query `listModels` (or `listChatGPTModels` /
+ * `listAntigravityModels` / `listElevenLabsModels`) against the live endpoint
+ * instead of shipping a hardcoded list. Every adapter takes a per-call model.
  *
  * Azure is deliberately ABSENT: its base URL is per-deployment
  * (`https://<resource>.openai.azure.com`), so no static preset can carry it.
@@ -68,9 +69,7 @@ export interface PresetSpeech {
   baseUrl?: string;
   /** Only when the vendor documents one. */
   defaultModel?: string;
-  /** Representative model ids, as in `ProviderPreset.models`. */
-  models?: readonly string[];
-  /** A default voice, only when one voice works on every listed model. */
+  /** A default voice, only when one voice works on every model. */
   defaultVoice?: string;
   /** The vendor's full voice list, only when it publishes one. */
   voices?: readonly string[];
@@ -92,8 +91,6 @@ export interface PresetTranscription {
   baseUrl?: string;
   /** The model the vendor recommends, when it names one. */
   defaultModel?: string;
-  /** Representative model ids, as in `ProviderPreset.models`. */
-  models?: readonly string[];
 }
 
 export interface ProviderPreset {
@@ -107,8 +104,6 @@ export interface ProviderPreset {
   auth: PresetAuth;
   /** Fallback when the caller passes no model. */
   defaultModel?: string;
-  /** Representative model ids. */
-  models?: string[];
   /** Static protocol headers the endpoint requires (e.g. OAuth beta flags).
    *  Per-request headers (request ids, account ids) are the caller's. */
   headers?: Record<string, string>;
@@ -164,14 +159,12 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://api.anthropic.com",
     auth: "key",
     defaultModel: "claude-sonnet-5",
-    models: ["claude-sonnet-5", "claude-opus-5", "claude-fable-5-1", "claude-haiku-4-5"],
   },
   openai: {
     shape: "openai",
     baseUrl: "https://api.openai.com",
     auth: "key",
     defaultModel: "gpt-5.6-sol",
-    models: ["gpt-5.6-sol", "gpt-5.5-pro", "gpt-5.4-mini"],
     // Source: OpenAI's speech reference and text-to-speech guide, read 2026-11-02.
     // OpenAI shuts all three models down on 2027-01-06 (its deprecations page), and
     // names a Realtime model as the replacement, which `/audio/speech` cannot reach.
@@ -180,7 +173,6 @@ export const PROVIDER_PRESETS = {
     speech: {
       shape: "openai",
       defaultModel: "gpt-4o-mini-tts",
-      models: ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"],
       // `alloy` works on all three models. `tts-1` and `tts-1-hd` take only nine of the thirteen.
       defaultVoice: "alloy",
       voices: [
@@ -201,19 +193,10 @@ export const PROVIDER_PRESETS = {
       maxInputChars: 4096,
     },
     // Source: OpenAI's speech-to-text guide and transcription reference, read 2026-11-11. The
-    // guide recommends `gpt-transcribe`, and says the other four shut down on 2027-02-26. Only
-    // `gpt-4o-transcribe-diarize` labels speakers, and only Whisper gives timed segments without
-    // them. Remove the four ids after that date.
+    // guide recommends `gpt-transcribe`, and says the other four shut down on 2027-02-26.
     transcription: {
       shape: "openai",
       defaultModel: "gpt-transcribe",
-      models: [
-        "gpt-transcribe",
-        "gpt-4o-transcribe",
-        "gpt-4o-mini-transcribe",
-        "gpt-4o-transcribe-diarize",
-        "whisper-1",
-      ],
     },
   },
   google: {
@@ -223,17 +206,11 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://generativelanguage.googleapis.com",
     auth: "key",
     defaultModel: "gemini-3.1-pro-preview",
-    models: ["gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-flash-latest"],
-    // Source: Google's speech generation guide, read 2026-11-02. Only the default
-    // model has run against the live API; the lite id comes from the guide. The guide
-    // also names `gemini-3.1-flash-tts-preview` (it says that model answered headerless
-    // PCM by default, which a wav request refuses as `bad_audio` after the charge) and
-    // `gemini-2.5-pro-preview-tts`. Both stay out of `models` until the probe has run
-    // them; a caller can still pass either id as `model`, with `format: "pcm"`.
+    // Source: Google's speech generation guide, read 2026-11-02. Query
+    // `listModels({ preset: "google", apiKey, modality: "speech" })` for the live TTS catalog.
     speech: {
       shape: "gemini",
       defaultModel: "gemini-3.8-flash-tts",
-      models: ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
       defaultVoice: "Kore",
       // The guide's thirty prebuilt voices, in its order.
       voices: [
@@ -278,7 +255,6 @@ export const PROVIDER_PRESETS = {
     auth: "key",
     noSampling: true,
     defaultModel: "gemini-3.1-pro-preview",
-    models: ["gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-flash-latest"],
   },
   deepseek: {
     shape: "openai",
@@ -287,7 +263,6 @@ export const PROVIDER_PRESETS = {
     // Measured 2026-09-13 via /models on live key: first-party serves only
     // deepseek-flash and deepseek-v4-pro. v4.1-flash is OpenRouter/Baseten.
     defaultModel: "deepseek-flash",
-    models: ["deepseek-flash", "deepseek-v4-pro"],
     // Text-only API — an image part in the body is a hard 400 (measured).
     textOnly: true,
   },
@@ -296,12 +271,6 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://openrouter.ai/api",
     auth: "key",
     defaultModel: "deepseek/deepseek-v4.1-flash",
-    models: [
-      "deepseek/deepseek-v4.1-flash",
-      "z-ai/glm-5.3-flash",
-      "x-ai/grok-4.6",
-      "openai/gpt-5.6-luna-pro",
-    ],
     // An absent `max_tokens` is not "no limit" here. OpenRouter holds each paid call's cost up
     // front, counting "the completion tokens allowed by `max_tokens` up to a fixed per-request
     // cap (the cap is used when `max_tokens` is not set)" (its limits page, read 2026-11-19, which
@@ -333,52 +302,42 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://api.groq.com/openai/v1",
     auth: "key",
     defaultModel: "llama-3.3-70b-versatile",
-    models: ["llama-3.3-70b-versatile", "qwen/qwen3.8-27b"],
   },
   mistral: {
     shape: "openai",
     baseUrl: "https://api.mistral.ai/v1",
     auth: "key",
     defaultModel: "devstral-2512",
-    models: ["devstral-2512", "mistral-large-latest", "magistral-small"],
   },
   xai: {
     shape: "openai",
     baseUrl: "https://api.x.ai/v1",
     auth: "key",
     defaultModel: "grok-4.6",
-    models: ["grok-4.6", "grok-4.5", "grok-4.3"],
   },
   together: {
     shape: "openai",
     baseUrl: "https://api.together.xyz/v1",
     auth: "key",
     defaultModel: "MiniMaxAI/MiniMax-M3",
-    models: ["MiniMaxAI/MiniMax-M3", "Qwen/Qwen3-Coder-Next-FP8"],
   },
   fireworks: {
     shape: "openai",
     baseUrl: "https://api.fireworks.ai/inference/v1",
     auth: "key",
     defaultModel: "accounts/fireworks/models/deepseek-v4p1-flash",
-    models: [
-      "accounts/fireworks/models/deepseek-v4p1-flash",
-      "accounts/fireworks/models/glm-5p3-flash",
-    ],
   },
   cerebras: {
     shape: "openai",
     baseUrl: "https://api.cerebras.ai/v1",
     auth: "key",
     defaultModel: "gpt-oss-120b",
-    models: ["gpt-oss-120b", "qwen-3.8-27b"],
   },
   moonshot: {
     shape: "openai",
     baseUrl: "https://api.moonshot.ai/v1",
     auth: "key",
     defaultModel: "kimi-k2.7-code",
-    models: ["kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k3"],
   },
   zhipu: {
     shape: "openai",
@@ -386,21 +345,18 @@ export const PROVIDER_PRESETS = {
     path: "/chat/completions",
     auth: "key",
     defaultModel: "glm-5.3-flash",
-    models: ["glm-5.3-flash", "glm-5.3", "glm-5.2"],
   },
   minimax: {
     shape: "anthropic",
     baseUrl: "https://api.minimax.io/anthropic",
     auth: "key",
     defaultModel: "MiniMax-M3",
-    models: ["MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.5"],
   },
   "minimax-openai": {
     shape: "openai",
     baseUrl: "https://api.minimax.io/v1",
     auth: "key",
     defaultModel: "MiniMax-M3",
-    models: ["MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.5"],
   },
 
   // ── Popular gateways & cloud providers ──────────────────────────────────
@@ -409,14 +365,12 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://integrate.api.nvidia.com/v1",
     auth: "key",
     defaultModel: "deepseek-ai/deepseek-v4-flash",
-    models: ["deepseek-ai/deepseek-v4-flash", "deepseek-ai/deepseek-v4-pro"],
   },
   perplexity: {
     shape: "openai",
     baseUrl: "https://api.perplexity.ai",
     auth: "key",
     defaultModel: "sonar",
-    models: ["sonar", "sonar-pro", "sonar-reasoning-pro", "sonar-deep-research"],
   },
   deepinfra: {
     shape: "openai",
@@ -424,14 +378,12 @@ export const PROVIDER_PRESETS = {
     path: "/chat/completions",
     auth: "key",
     defaultModel: "MiniMaxAI/MiniMax-M3",
-    models: ["MiniMaxAI/MiniMax-M3", "ByteDance/Seed-2.0-pro"],
   },
   nebius: {
     shape: "openai",
     baseUrl: "https://api.tokenfactory.nebius.com/v1",
     auth: "key",
     defaultModel: "Qwen/Qwen3.5-397B-A17B",
-    models: ["Qwen/Qwen3.5-397B-A17B", "deepseek-ai/DeepSeek-V4-Flash-0731"],
   },
   novita: {
     shape: "openai",
@@ -439,63 +391,54 @@ export const PROVIDER_PRESETS = {
     path: "/v1/chat/completions",
     auth: "key",
     defaultModel: "baichuan/baichuan-m2-32b",
-    models: ["baichuan/baichuan-m2-32b", "baidu/ernie-4.5-300b-a47b-paddle"],
   },
   chutes: {
     shape: "openai",
     baseUrl: "https://llm.chutes.ai/v1",
     auth: "key",
     defaultModel: "Qwen/Qwen3.8-27B-TEE",
-    models: ["Qwen/Qwen3.8-27B-TEE", "Qwen/Qwen3.5-397B-A17B-TEE"],
   },
   siliconflow: {
     shape: "openai",
     baseUrl: "https://api.siliconflow.com/v1",
     auth: "key",
     defaultModel: "Qwen/Qwen3-235B-A22B-Thinking-2507",
-    models: ["Qwen/Qwen3-235B-A22B-Thinking-2507", "MiniMaxAI/MiniMax-M2.5"],
   },
   volcengine: {
     shape: "openai",
     baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
     auth: "key",
     defaultModel: "doubao-seed-1-8-251228",
-    models: ["doubao-seed-1-8-251228", "deepseek-v4-flash-ga-260731"],
   },
   stepfun: {
     shape: "openai",
     baseUrl: "https://api.stepfun.com/v1",
     auth: "key",
     defaultModel: "step-3.7-flash",
-    models: ["step-3.7-flash", "step-3.5-flash"],
   },
   digitalocean: {
     shape: "openai",
     baseUrl: "https://inference.do-ai.run/v1",
     auth: "key",
     defaultModel: "anthropic-claude-3.7-sonnet",
-    models: ["anthropic-claude-3.7-sonnet", "alibaba-qwen3-32b"],
   },
   crusoe: {
     shape: "openai",
     baseUrl: "https://api.inference.crusoecloud.com/v1",
     auth: "key",
     defaultModel: "Qwen/Qwen3-235B-A22B-Instruct-2507",
-    models: ["Qwen/Qwen3-235B-A22B-Instruct-2507", "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B"],
   },
   baseten: {
     shape: "openai",
     baseUrl: "https://inference.baseten.co/v1",
     auth: "key",
     defaultModel: "deepseek-ai/DeepSeek-V4.1-Flash",
-    models: ["deepseek-ai/DeepSeek-V4.1-Flash", "MiniMaxAI/MiniMax-M2.5"],
   },
   huggingface: {
     shape: "openai",
     baseUrl: "https://router.huggingface.co/v1",
     auth: "key",
     defaultModel: "MiniMaxAI/MiniMax-M3",
-    models: ["MiniMaxAI/MiniMax-M3", "Qwen/Qwen2.5-Coder-32B-Instruct"],
   },
 
   // ── Coding plans — Anthropic wire + Bearer (measured family trait) ─────
@@ -504,7 +447,6 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://api.z.ai/api/anthropic",
     auth: "bearer",
     defaultModel: "glm-5.3-flash",
-    models: ["glm-5.3-flash", "glm-5.3-highspeed", "glm-5.3", "glm-5.2"],
     // Model ids are BARE here — the gateway-prefixed spelling
     // (`z-ai/glm-5.3-flash`) answers 400 [1211] Unknown Model.
     explicitNone: true,
@@ -520,7 +462,6 @@ export const PROVIDER_PRESETS = {
     path: "/chat/completions",
     auth: "key",
     defaultModel: "glm-5.3-flash",
-    models: ["glm-5.3-flash", "glm-5.3", "glm-5.2"],
   },
   /**
    * OpenCode Go: one $10/month key across many open models, each with its own
@@ -562,13 +503,6 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://opencode.ai/zen/go/v1",
     auth: "bearer",
     defaultModel: "mimo-v2.6-flash",
-    models: [
-      "mimo-v2.6-flash",
-      "glm-5.3-flash",
-      "qwen3.8-flash",
-      "longcat-2.0",
-      "muse-spark-1.3-contributor",
-    ],
     sessionHeader: "x-opencode-session",
     routes: [
       {
@@ -620,35 +554,6 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://opencode.ai/zen/v1",
     auth: "bearer",
     defaultModel: "minimax-m3.1-flash-free",
-    models: [
-      "minimax-m3.1-flash-free",
-      "mimo-v2.6-flash-free",
-      "deepseek-v4.1-flash-free",
-      "glm-5.3-flash-free",
-      "big-pickle",
-      "mimo-v2.5-free",
-      "nemotron-3.5-super-vl-free",
-      "nemotron-3.5-lightning-free",
-      "longcat-2.5-preview-free",
-      "beam-free",
-      "ll-alpha-free",
-      "exo-free",
-      "nemotron-3-ultra-free",
-      "claude-sonnet-5-5",
-      "claude-opus-5-5",
-      "claude-fable-5-1",
-      "claude-haiku-5-5",
-      "gpt-6-sol",
-      "gpt-5.6-luna",
-      "gemini-4-argon",
-      "gemini-3.8-flash",
-      "grok-4.7",
-      "glm-5.3-flash",
-      "deepseek-v4.1-flash",
-      "kimi-k3",
-      "minimax-m3",
-      "qwen3.8-flash",
-    ],
     sessionHeader: "x-opencode-session",
     routes: [
       {
@@ -682,14 +587,12 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://api.kimi.ai/coding",
     auth: "bearer",
     defaultModel: "kimi-for-coding",
-    models: ["kimi-for-coding", "kimi-for-coding-highspeed", "k3", "k3-256k"],
   },
   "kimi-openai": {
     shape: "openai",
     baseUrl: "https://api.moonshot.ai/v1",
     auth: "key",
     defaultModel: "kimi-k2.7-code",
-    models: ["kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k3"],
   },
   /** Alibaba's DashScope coding plan, OpenAI-compatible per its registry. */
   "alibaba-coding-plan": {
@@ -697,7 +600,6 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://coding-intl.dashscope.aliyuncs.com/v1",
     auth: "bearer",
     defaultModel: "qwen3.5-plus",
-    models: ["qwen3.5-plus", "qwen3-coder-next", "glm-5"],
   },
   /** QwenCloud's token plan on the Anthropic wire (measured by tabrunner). */
   qwen: {
@@ -705,7 +607,6 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
     auth: "bearer",
     defaultModel: "qwen3.8-max",
-    models: ["qwen3.8-max", "qwen3.8-flash", "qwen3.6-flash"],
   },
   /** QwenCloud's token plan on an OpenAI-compatible endpoint. */
   "qwen-token-plan-openai": {
@@ -713,7 +614,6 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
     auth: "bearer",
     defaultModel: "qwen3.8-max",
-    models: ["qwen3.8-max", "qwen3.8-flash", "qwen3.6-flash"],
   },
   /** Alibaba DashScope Platform API, with a standard pay-as-you-go API key. */
   alibaba: {
@@ -721,7 +621,6 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     auth: "bearer",
     defaultModel: "qwen-max",
-    models: ["qwen-max", "qwen-plus", "qwen-turbo", "qwen-flash"],
   },
   /** Alias for alibaba (DashScope platform API). */
   "qwen-api": {
@@ -729,7 +628,6 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     auth: "bearer",
     defaultModel: "qwen-max",
-    models: ["qwen-max", "qwen-plus", "qwen-turbo", "qwen-flash"],
   },
 
   // ── Local runtimes ──────────────────────────────────────────────────────
@@ -755,14 +653,14 @@ export const PROVIDER_PRESETS = {
     baseUrl: "https://api.anthropic.com",
     auth: "oauth",
     defaultModel: "claude-sonnet-5",
-    models: ["claude-sonnet-5", "claude-opus-5", "claude-fable-5"],
     // The beta flag is what switches the API into OAuth-token mode (measured
     // by tabrunner's Claude plan sign-in).
     headers: { "anthropic-beta": "claude-code-20250219,oauth-2025-04-20" },
   },
   /**
-   * The Codex backend behind a ChatGPT sign-in, on the Responses wire. It has no
-   * public model list, so these ids are the list.
+   * The Codex backend behind a ChatGPT sign-in, on the Responses wire. Call
+   * `listChatGPTModels` (or `listModels({ preset: "chatgpt", ... })`) to read
+   * the account's live model catalog.
    *
    * The endpoint is `/backend-api/codex/responses`, with no version segment.
    * Without the `path` the adapter appends `/v1/responses`, the POST 404s, and
@@ -770,15 +668,6 @@ export const PROVIDER_PRESETS = {
    * model id was wrong. `session-id` is the header the official Codex client
    * sends; the backend keys its prompt cache on it (cc-proxy, in daily use
    * against this backend, 2026-09).
-   *
-   * The backend retires models without notice, and models.dev doesn't list
-   * this backend, so `refresh-presets` can't catch the drift. By 2026-10-01 the
-   * default here (gpt-5.3-codex) and two of the other three listed ids
-   * answered 400 "not supported when using Codex with a ChatGPT account": a
-   * caller who took the default failed on every call. This list is what the
-   * backend accepted that day. It checks the model before the quota, so an
-   * account with its window spent still tells the two apart: 400 for a
-   * rejected model, 429 for an accepted one.
    */
   chatgpt: {
     shape: "responses",
@@ -787,16 +676,6 @@ export const PROVIDER_PRESETS = {
     sessionHeader: "session-id",
     auth: "oauth",
     defaultModel: "gpt-6-sol",
-    models: [
-      "gpt-6-sol",
-      "gpt-6.1-sol",
-      "gpt-6-astra",
-      "gpt-6-luna",
-      "gpt-5.6-sol",
-      "gpt-5.6-terra",
-      "gpt-5.6-luna",
-      "gpt-5.5",
-    ],
     replayReasoning: true,
   },
   /**
@@ -816,7 +695,6 @@ export const PROVIDER_PRESETS = {
     path: "/responses",
     auth: "oauth",
     defaultModel: "grok-4.7",
-    models: ["grok-4.7", "grok-4.6", "grok-4.5", "grok-composer-2.5-fast"],
     headers: {
       "x-xai-token-auth": "xai-grok-cli",
       "x-grok-client-identifier": "grok-shell",
@@ -852,7 +730,6 @@ export const PROVIDER_PRESETS = {
     path: "/chat/completions",
     auth: "oauth",
     defaultModel: "gpt-5.6-sol",
-    models: ["gpt-5.6-sol", "claude-opus-5", "claude-sonnet-5", "gpt-6-astra"],
     headers: {
       "Copilot-Integration-Id": "vscode-chat",
       "Editor-Version": "providerkit",
@@ -868,24 +745,15 @@ export const PROVIDER_PRESETS = {
    * `antigravity` provider. Sign in with `createAuthFlow("antigravity", host)`
    * from `@providerkit/core/auth`, which discovers the Cloud Code Assist
    * `projectId` and stores it on the credential; `withToken` and `createRegistry`
-   * forward it automatically.
+   * forward it automatically. Query `listAntigravityModels` (or
+   * `listModels({ preset: "antigravity", ... })`) for the account's live wire
+   * model ids instead of passing a hardcoded name.
    */
   antigravity: {
     shape: "gemini",
     baseUrl: "https://daily-cloudcode-pa.googleapis.com",
     path: "/v1internal:streamGenerateContent?alt=sse",
     auth: "oauth",
-    defaultModel: "gemini-4-argon",
-    models: [
-      "gemini-4-argon",
-      "gemini-3.8-flash",
-      "gemini-3.7-flash",
-      "gemini-3.1-pro",
-      "claude-opus-5-5",
-      "claude-sonnet-5-5",
-      "claude-sonnet-4-6",
-      "claude-opus-4-6-thinking",
-    ],
   },
 } as const satisfies Record<string, ProviderPreset>;
 

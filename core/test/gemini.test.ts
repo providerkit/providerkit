@@ -923,11 +923,12 @@ describe("toGeminiContents", () => {
 });
 
 describe("antigravityUserAgent", () => {
-  it("serves gemini-4-argon to the CLI and every other model to the IDE", () => {
-    expect(antigravityUserAgent("gemini-4-argon")).toContain("antigravity/cli/");
-    expect(antigravityUserAgent("antigravity/gemini-4-argon")).toContain("antigravity/cli/");
-    expect(antigravityUserAgent("gemini-3.8-flash")).toContain("antigravity/ide/");
-    expect(antigravityUserAgent("claude-opus-5-5")).toContain("antigravity/ide/");
+  it("serves Gemini Argon models to the CLI and every other model to the IDE", () => {
+    expect(antigravityUserAgent("gemini-4-argon-high")).toContain("antigravity/cli/");
+    expect(antigravityUserAgent("antigravity/gemini-4-argon-high")).toContain("antigravity/cli/");
+    expect(antigravityUserAgent("gemini-9-argon-xhigh")).toContain("antigravity/cli/");
+    expect(antigravityUserAgent("gemini-3.8-flash-medium")).toContain("antigravity/ide/");
+    expect(antigravityUserAgent("claude-opus-5-5-high")).toContain("antigravity/ide/");
   });
 });
 

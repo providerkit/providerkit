@@ -19,6 +19,20 @@ import {
   type ErrorKind,
 } from "../errors.ts";
 import type { HostedToolType } from "../hosted/types.ts";
+import {
+  ANTIGRAVITY_DAILY_API,
+  ANTIGRAVITY_PROD_API,
+  antigravitySessionId,
+  antigravityUserAgent,
+  resolveAntigravityWireModel,
+} from "./antigravity.ts";
+export {
+  ANTIGRAVITY_CLI_USER_AGENT,
+  ANTIGRAVITY_IDE_USER_AGENT,
+  antigravitySessionId,
+  antigravityUserAgent,
+  resolveAntigravityWireModel,
+} from "./antigravity.ts";
 import { geminiTokenUsage, type GeminiUsageMetadata } from "./gemini-usage.ts";
 import { refuseHostedTools, type HostedCodecs } from "./hosted-codecs.ts";
 import { schemaPrompt, toAntigravityToolSchema, toGeminiToolSchema } from "../schema.ts";
@@ -113,51 +127,8 @@ export interface GeminiConfig extends ProviderFallbackConfig {
 }
 
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
-const ANTIGRAVITY_DAILY_API = "https://daily-cloudcode-pa.googleapis.com";
-const ANTIGRAVITY_PROD_API = "https://cloudcode-pa.googleapis.com";
-const ANTIGRAVITY_IDE_USER_AGENT =
-  "antigravity/ide/2.5.5 (os_type=windows; arch=amd64; aidev_client; auth_method=oauth)";
-const ANTIGRAVITY_CLI_USER_AGENT =
-  "antigravity/cli/1.3.4 (os_type=darwin; arch=arm64; aidev_client; auth_method=oauth)";
 const REJECTED_CLAUDE_SDK_PARAGRAPH =
   "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
-
-const ANTIGRAVITY_WIRE_MODELS: Record<string, string> = {
-  "gemini-4-argon": "gemini-4-argon-high",
-  "gemini-3.8-flash": "gemini-3.8-flash-medium",
-  "gemini-3.7-flash": "gemini-3.7-flash-tiered",
-  "gemini-3.1-pro": "gemini-pro-agent",
-  "claude-opus-5-5": "claude-opus-5-5-high",
-  "claude-sonnet-5-5": "claude-sonnet-5-5-high",
-};
-
-/** Resolve an Antigravity model id to its Cloud Code Assist wire model id. */
-export function resolveAntigravityWireModel(model: string): string {
-  const stripped = model.replace(/^antigravity\//, "");
-  return ANTIGRAVITY_WIRE_MODELS[stripped] ?? stripped;
-}
-
-/**
- * The User-Agent Cloud Code Assist expects for a model: `gemini-4-argon` is served to
- * the Antigravity CLI, every other model to the IDE. Exported for hosts that cannot
- * set the header on `fetch` (Chromium ignores it) and stamp it another way.
- */
-export function antigravityUserAgent(model: string): string {
-  return resolveAntigravityWireModel(model).startsWith("gemini-4-argon")
-    ? ANTIGRAVITY_CLI_USER_AGENT
-    : ANTIGRAVITY_IDE_USER_AGENT;
-}
-
-/** Deterministic Antigravity session id (`-<uint64>`), matching cc-proxy. */
-export async function antigravitySessionId(sessionId?: string): Promise<string> {
-  const seed = sessionId && sessionId.length > 0 ? sessionId : crypto.randomUUID();
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed)),
-  );
-  const view = new DataView(digest.buffer, digest.byteOffset, 8);
-  const masked = view.getBigUint64(0, false) & 0x7fffffffffffffffn;
-  return `-${masked.toString()}`;
-}
 
 function cleanAntigravitySystemText(text: string): string {
   return text

@@ -1741,6 +1741,7 @@ describe("the main entry", () => {
       "createGeminiSpeechProvider",
       "createOpenAISpeechProvider",
       "createSpeechProvider",
+      "listElevenLabsModels",
       "listElevenLabsVoices",
       "readWav",
     ]);
