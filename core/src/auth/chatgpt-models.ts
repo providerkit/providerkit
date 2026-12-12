@@ -16,7 +16,7 @@ export interface ChatGPTModel {
 export interface ChatGPTModelsOptions extends Pick<AuthHost, "fetchImpl" | "timeoutMs"> {
   /** The Codex API root. Defaults to the ChatGPT preset's base URL. */
   baseUrl?: string;
-  /** The caller's version. Defaults to Codex's development version, `0.0.0`. */
+  /** Override the Codex version. By default it looks up the latest stable @openai/codex on npm. */
   clientVersion?: string;
   signal?: AbortSignal;
 }
@@ -30,7 +30,10 @@ export async function listChatGPTModels(
   if (!base) throw new TypeError("The ChatGPT model list needs an http(s) base URL.");
   const url = new URL(base);
   url.pathname = `${url.pathname.replace(/\/+$/, "")}/models`;
-  url.searchParams.set("client_version", options.clientVersion ?? "0.0.0");
+  url.searchParams.set(
+    "client_version",
+    options.clientVersion ?? (await latestCodexVersion(options)),
+  );
   const response = await authFetch(options, url.href, {
     method: "GET",
     redirect: "error",
@@ -63,6 +66,39 @@ export async function listChatGPTModels(
     .map((row: unknown) => parseModel(row, slugs))
     .filter((model) => model !== undefined)
     .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
+}
+
+async function latestCodexVersion(options: ChatGPTModelsOptions): Promise<string> {
+  // Use the current stable release. The development version gets a smaller catalog.
+  const response = await authFetch(options, "https://registry.npmjs.org/@openai%2Fcodex/latest", {
+    credentials: "omit",
+    redirect: "error",
+    signal: options.signal,
+  });
+  if (!response.ok) {
+    throw new ProviderError(
+      "chatgpt",
+      "network",
+      `Could not look up the latest Codex version on npm (HTTP ${response.status}). Try again.`,
+      { code: "codex_version_unavailable", status: response.status },
+    );
+  }
+  const text = await response.text();
+  let version: string | undefined;
+  try {
+    version = str(asRecord(JSON.parse(text)).version);
+  } catch {
+    // Report an invalid version below, without exposing the registry response.
+  }
+  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new ProviderError(
+      "chatgpt",
+      "invalid",
+      "The npm registry did not return a stable Codex version. Try again.",
+      { code: "codex_version_invalid" },
+    );
+  }
+  return version;
 }
 
 function parseModel(value: unknown, slugs: Set<string>): ChatGPTModel | undefined {

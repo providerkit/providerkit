@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { listChatGPTModels } from "../src/auth/index.ts";
 
 const credential = { accessToken: "access-token", chatgptAccountId: "account-id" };
+const clientVersion = "1.2.3";
 const listed = { slug: "account-model", visibility: "list" };
 const reply = (body: unknown) => new Response(JSON.stringify(body));
 const hang: typeof fetch = (_input, init) =>
@@ -13,19 +14,40 @@ const hang: typeof fetch = (_input, init) =>
   });
 
 describe("listChatGPTModels", () => {
-  it("gets the native Codex catalog with the account headers and no redirects", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(reply({ models: [] }));
+  it("uses the latest Codex release on each refresh and sends sign-in only to Codex", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(reply({ version: "1.2.3" }))
+      .mockResolvedValueOnce(reply({ models: [] }))
+      .mockResolvedValueOnce(reply({ version: "1.2.4" }))
+      .mockResolvedValueOnce(reply({ models: [listed] }));
     expect(await listChatGPTModels(credential, { fetchImpl })).toEqual([]);
+    expect(await listChatGPTModels(credential, { fetchImpl })).toEqual([{ id: listed.slug }]);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    for (const [index, version] of ["1.2.3", "1.2.4"].entries()) {
+      const [registryUrl, registryInit] = fetchImpl.mock.calls[index * 2]!;
+      expect(registryUrl).toBe("https://registry.npmjs.org/@openai%2Fcodex/latest");
+      expect(registryInit?.credentials).toBe("omit");
+      expect(registryInit?.headers).toBeUndefined();
+      const [url, init] = fetchImpl.mock.calls[index * 2 + 1]!;
+      expect(url).toBe(`https://chatgpt.com/backend-api/codex/models?client_version=${version}`);
+      expect(init?.method).toBe("GET");
+      expect(init?.redirect).toBe("error");
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe("Bearer access-token");
+      expect(headers.get("chatgpt-account-id")).toBe("account-id");
+      expect(headers.get("accept")).toBe("application/json");
+    }
+  });
+
+  it.each([
+    [new Response(null, { status: 503 }), "codex_version_unavailable"],
+    [reply({ version: "1.2.3-alpha" }), "codex_version_invalid"],
+  ])("does not request a stale catalog when version lookup fails (%s)", async (response, code) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response);
+    await expect(listChatGPTModels(credential, { fetchImpl })).rejects.toMatchObject({ code });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchImpl.mock.calls[0]!;
-    expect(url).toBe("https://chatgpt.com/backend-api/codex/models?client_version=0.0.0");
-    expect(init?.method).toBe("GET");
-    expect(init?.redirect).toBe("error");
-    expect(init?.signal).toBeInstanceOf(AbortSignal);
-    const headers = new Headers(init?.headers);
-    expect(headers.get("authorization")).toBe("Bearer access-token");
-    expect(headers.get("chatgpt-account-id")).toBe("account-id");
-    expect(headers.get("accept")).toBe("application/json");
   });
 
   it("uses the caller's base URL and version, preserving routing parameters", async () => {
@@ -66,7 +88,7 @@ describe("listChatGPTModels", () => {
         ],
       }),
     );
-    expect(await listChatGPTModels(credential, { fetchImpl })).toEqual([
+    expect(await listChatGPTModels(credential, { clientVersion, fetchImpl })).toEqual([
       {
         id: "account-model",
         name: "Account model",
@@ -86,7 +108,7 @@ describe("listChatGPTModels", () => {
         ],
       }),
     );
-    expect(await listChatGPTModels(credential, { fetchImpl })).toEqual([]);
+    expect(await listChatGPTModels(credential, { clientVersion, fetchImpl })).toEqual([]);
   });
 
   it.each([
@@ -109,11 +131,13 @@ describe("listChatGPTModels", () => {
     { models: [{ ...listed, supported_reasoning_levels: ["low"] }] },
   ])("rejects a malformed catalog instead of returning an empty list: %j", async (body) => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(reply(body));
-    await expect(listChatGPTModels(credential, { fetchImpl })).rejects.toMatchObject({
-      provider: "chatgpt",
-      kind: "invalid",
-      code: "models_response_invalid",
-    });
+    await expect(listChatGPTModels(credential, { clientVersion, fetchImpl })).rejects.toMatchObject(
+      {
+        provider: "chatgpt",
+        kind: "invalid",
+        code: "models_response_invalid",
+      },
+    );
   });
 
   it.each(["list", "hide", "none"])(
@@ -122,7 +146,9 @@ describe("listChatGPTModels", () => {
       const fetchImpl = vi
         .fn<typeof fetch>()
         .mockResolvedValue(reply({ models: [listed, { ...listed, visibility }] }));
-      await expect(listChatGPTModels(credential, { fetchImpl })).rejects.toMatchObject({
+      await expect(
+        listChatGPTModels(credential, { clientVersion, fetchImpl }),
+      ).rejects.toMatchObject({
         provider: "chatgpt",
         kind: "invalid",
         code: "models_response_invalid",
@@ -132,20 +158,24 @@ describe("listChatGPTModels", () => {
 
   it("rejects invalid JSON", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response("not JSON"));
-    await expect(listChatGPTModels(credential, { fetchImpl })).rejects.toMatchObject({
-      code: "models_response_invalid",
-    });
+    await expect(listChatGPTModels(credential, { clientVersion, fetchImpl })).rejects.toMatchObject(
+      {
+        code: "models_response_invalid",
+      },
+    );
   });
 
   it("keeps HTTP authentication errors and never retries them", async () => {
     const body = '{"error":{"message":"Token expired"}}';
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { status: 401 }));
-    await expect(listChatGPTModels(credential, { fetchImpl })).rejects.toMatchObject({
-      provider: "chatgpt",
-      kind: "auth",
-      status: 401,
-      body,
-    });
+    await expect(listChatGPTModels(credential, { clientVersion, fetchImpl })).rejects.toMatchObject(
+      {
+        provider: "chatgpt",
+        kind: "auth",
+        status: 401,
+        body,
+      },
+    );
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
@@ -155,17 +185,17 @@ describe("listChatGPTModels", () => {
       expect(init?.redirect).toBe("error");
       throw error;
     });
-    await expect(listChatGPTModels(credential, { fetchImpl })).rejects.toBe(error);
+    await expect(listChatGPTModels(credential, { clientVersion, fetchImpl })).rejects.toBe(error);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("times out a request that never answers without replaying it", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(hang);
-    await expect(listChatGPTModels(credential, { fetchImpl, timeoutMs: 20 })).rejects.toMatchObject(
-      {
-        name: "TimeoutError",
-      },
-    );
+    await expect(
+      listChatGPTModels(credential, { clientVersion, fetchImpl, timeoutMs: 20 }),
+    ).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
@@ -182,11 +212,11 @@ describe("listChatGPTModels", () => {
           }),
         ),
     );
-    await expect(listChatGPTModels(credential, { fetchImpl, timeoutMs: 20 })).rejects.toMatchObject(
-      {
-        name: "TimeoutError",
-      },
-    );
+    await expect(
+      listChatGPTModels(credential, { clientVersion, fetchImpl, timeoutMs: 20 }),
+    ).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
   });
 
   it.each([false, true])("preserves caller cancellation (already aborted: %s)", async (before) => {
@@ -194,7 +224,11 @@ describe("listChatGPTModels", () => {
     const controller = new AbortController();
     const reason = new DOMException("Stopped", "AbortError");
     if (before) controller.abort(reason);
-    const pending = listChatGPTModels(credential, { fetchImpl, signal: controller.signal });
+    const pending = listChatGPTModels(credential, {
+      clientVersion,
+      fetchImpl,
+      signal: controller.signal,
+    });
     if (!before) controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
