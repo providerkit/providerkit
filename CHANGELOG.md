@@ -2,6 +2,10 @@
 
 All notable changes to `@providerkit/core` will be documented in this file.
 
+## [0.37.1] - 2026-12-12
+
+- `listChatGPTModels(credential)` now looks up the latest stable Codex version on npm before asking for models. Models such as `gpt-6.3-astra` no longer need a providerkit update to show up. The lookup does not send your ChatGPT sign-in to npm.
+
 ## [0.37.0] - 2026-12-08
 
 ### Added
