@@ -127,7 +127,8 @@ describe("listModels", () => {
   it("delegates chatgpt and antigravity presets to their native catalog endpoints", async () => {
     const chatgptFetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(
+      .mockResolvedValueOnce(json({ version: "1.2.3" }))
+      .mockResolvedValueOnce(
         json({ models: [{ slug: "gpt-6-sol", visibility: "list", priority: 1 }] }),
       );
     expect(
@@ -138,7 +139,9 @@ describe("listModels", () => {
         fetchImpl: chatgptFetch,
       }),
     ).toEqual([{ id: "gpt-6-sol", priority: 1 }]);
-    expect(String(chatgptFetch.mock.calls[0]![0])).toContain("/backend-api/codex/models");
+    expect(String(chatgptFetch.mock.calls[1]![0])).toContain(
+      "/backend-api/codex/models?client_version=1.2.3",
+    );
 
     const agFetch = vi.fn<typeof fetch>().mockResolvedValue(
       json({
