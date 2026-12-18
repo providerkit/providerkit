@@ -2,6 +2,10 @@
 
 All notable changes to `@providerkit/core` will be documented in this file.
 
+## [0.38.1] - 2026-12-18
+
+- `listElevenLabsVoices` now returns `previewUrl` for each voice that has a sample, so a page can play it in `<audio src>`. Only `https:` URLs up to 2,048 characters with no user name or password are kept; anything else is left out.
+
 ## [0.38.0] - 2026-12-17
 
 ### Changed
