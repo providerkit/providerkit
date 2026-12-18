@@ -321,6 +321,10 @@ describe("opencode-go — the session header", () => {
       ["deepseek-v4-pro", "none", "low"],
       ["deepseek-v4-flash", "medium", "medium"],
       ["deepseek-v4-flash", "max", "max"],
+      ["deepseek-v4.1-flash", "none", "none"],
+      ["deepseek-v4.1-flash", "low", "low"],
+      ["deepseek-v4.1-flash", "max", "max"],
+      ["deepseek-v4.1-flash-fast", "none", "low"],
       ["mimo-v2.6-flash", "none", "none"],
       ["mimo-v2.5", "medium", "medium"],
       ["longcat-2.0", "none", "none"],
@@ -752,13 +756,24 @@ describe("opencode-go — the session header", () => {
 });
 
 describe("model chains — one endpoint, one key, several models", () => {
+  it("opencode-go asks DeepSeek V4.1 Flash alone when no model is named", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
+    const provider = createPresetProvider("opencode-go", { apiKey: "k", fetchImpl });
+    await drain(provider.createStream([{ role: "user", content: "hi" }], []));
+    expect(fetchImpl.mock.calls.map(([, init]) => modelOf(init))).toEqual(["deepseek-v4.1-flash"]);
+  });
+
   it("opencode-go rotates through its own chain when a model's limit is spent", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockImplementation(async (_url, init) =>
         modelOf(init) === "mimo-v2.6-flash" ? spent() : ok(),
       );
-    const provider = createPresetProvider("opencode-go", { apiKey: "k", fetchImpl });
+    const provider = createPresetProvider("opencode-go", {
+      apiKey: "k",
+      models: ["mimo-v2.6-flash", "glm-5.3-flash"],
+      fetchImpl,
+    });
     await drain(provider.createStream([{ role: "user", content: "hi" }], []));
     expect(fetchImpl.mock.calls.map(([, init]) => modelOf(init))).toEqual([
       "mimo-v2.6-flash",

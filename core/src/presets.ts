@@ -502,7 +502,7 @@ export const PROVIDER_PRESETS = {
     shape: "openai",
     baseUrl: "https://opencode.ai/zen/go/v1",
     auth: "bearer",
-    defaultModel: "mimo-v2.6-flash",
+    defaultModel: "deepseek-v4.1-flash",
     sessionHeader: "x-opencode-session",
     routes: [
       {
@@ -526,14 +526,20 @@ export const PROVIDER_PRESETS = {
         baseUrl: "https://opencode.ai/zen/go",
       },
     ],
-    // Cheapest first, each with its own monthly limit ($60, qwen3.8-flash $30).
-    // All four passed plain text, a described tool call and json_schema on
-    // 2026-09-27; longcat-2.0 ignores reasoning "none", so it goes last. On
-    // 2026-11-11 mimo-v2.6-flash no longer filled a strict json_schema (see
-    // above), so a caller that needs one names its own `models`. DeepSeek is
-    // left out: on Go it needs the workspace's Global regions privacy setting,
-    // and answers 500 without it.
-    rotation: ["mimo-v2.6-flash", "glm-5.3-flash", "qwen3.8-flash", "longcat-2.0"],
+    // DeepSeek V4.1 Flash 1214, alone: the next key (a second account) and then a
+    // paid gateway take over when its monthly limit is spent, which is the
+    // fleet's order. Measured on two Go accounts on 2026-12-17: plain text,
+    // automatic and forced tool calls, a tool-result round trip, strict
+    // json_schema, json_object, an image input and six parallel calls all
+    // answered 200, and `reasoning_effort: "none"` gives 0 reasoning tokens
+    // (see `goEffortParams`). On Go it needs the workspace's Global regions
+    // privacy setting (a workspace with no saved settings already allows it),
+    // and its zero-retention agreement is renewed monthly by OpenCode. A caller
+    // that wants the older text models names its own `models`: mimo-v2.6-flash,
+    // glm-5.3-flash, qwen3.8-flash and longcat-2.0 passed plain text, a
+    // described tool call and json_schema on 2026-09-27, but mimo-v2.6-flash no
+    // longer filled a strict json_schema on 2026-11-11 (see above).
+    rotation: ["deepseek-v4.1-flash"],
   },
   /**
    * OpenCode Zen: free and pay-as-you-go models on `https://opencode.ai/zen/v1`,

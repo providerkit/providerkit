@@ -176,7 +176,7 @@ describe("refs", () => {
       chains: { default: ["go/glm-5.3-flash", "go", "go/glm-5.3-flash"] },
     });
     await expect(ask(providers.get("default"))).rejects.toMatchObject({ kind: "rate" });
-    const rotation = PROVIDER_PRESETS["opencode-go"].rotation;
+    const rotation: readonly string[] = PROVIDER_PRESETS["opencode-go"].rotation;
     expect(sent.map((req) => req.model)).toEqual([
       "glm-5.3-flash",
       ...rotation.filter((model) => model !== "glm-5.3-flash"),
