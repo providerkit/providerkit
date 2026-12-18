@@ -2,6 +2,14 @@
 
 All notable changes to `@providerkit/core` will be documented in this file.
 
+## [0.38.0] - 2026-12-17
+
+### Changed
+
+- The `opencode-go` preset now asks `deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214) alone, instead of rotating `mimo-v2.6-flash`, `glm-5.3-flash`, `qwen3.8-flash` and `longcat-2.0`. `defaultModel` changed the same way. On two Go accounts it answered plain text, automatic and forced tool calls, a tool-result round trip, strict `json_schema`, `json_object`, an image input and six parallel calls, all with HTTP 200. Go needs the workspace's Global regions privacy setting for it (a workspace with no saved settings already allows it). To keep the old models, pass `models: [...]`.
+- `reasoning_effort: "none"` now reaches Go as `none` for `deepseek-v4.1-flash`, which gives 0 reasoning tokens. Other DeepSeek V4 ids still get `low` for `none`.
+- On OpenRouter, `none` is now sent as `reasoning.effort: "none"` for `deepseek/deepseek-v4.1-flash-1214`. Without it the model thinks 28 to 75 tokens on a short classify call.
+
 ## [0.37.1] - 2026-12-12
 
 - `listChatGPTModels(credential)` now looks up the latest stable Codex version on npm before asking for models. Models such as `gpt-6.3-astra` no longer need a providerkit update to show up. The lookup does not send your ChatGPT sign-in to npm.

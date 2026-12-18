@@ -1089,6 +1089,11 @@ describe("effortParams", () => {
     // DeepSeek V4 Flash measured the reverse the same day: 0 reasoning tokens
     // with the field omitted, thinking at `low`. It keeps the omitted field.
     expect(effortParams("openrouter", "none", "deepseek/deepseek-v4-flash")).toEqual({});
+    // V4.1 Flash 1214 is not the reverse: 28 to 75 reasoning tokens with the
+    // field omitted, 0 on 12 of 12 calls with `none` (2026-12-17, no host pinned).
+    expect(effortParams("openrouter", "none", "deepseek/deepseek-v4.1-flash-1214")).toEqual({
+      reasoning: { effort: "none" },
+    });
     // No model given: today's request, unchanged.
     expect(effortParams("openrouter", "none")).toEqual({});
     // MiMo v2.6 Flash thinks with the field omitted and takes an explicit off

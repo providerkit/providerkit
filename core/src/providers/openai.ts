@@ -248,6 +248,11 @@ export type EffortDialect = "openai" | "openrouter" | "deepseek" | "opencode-go"
  * - MiMo v2.6 Flash @Xiaomi: 57 and 47 with the field omitted (103–151
  *   @DeepInfra in the 2026-09-26 sweep), 0 with every off. Its row names
  *   `none`, so the table varies one field.
+ * - DeepSeek V4.1 Flash 1214 (`deepseek/deepseek-v4.1-flash-1214`), 12 calls
+ *   per spelling with no host pinned, 2026-12-17: 28 to 75 reasoning tokens with
+ *   the field omitted, 0 on every call with `reasoning.effort: "none"`,
+ *   top-level `reasoning_effort: "none"` and `reasoning.enabled: false`, and 36
+ *   to 70 with `low`. It takes `none`, so unlike V4 Flash below it gets a row.
  * - Not listed, on purpose. DeepSeek V4 Flash @DeepInfra: 0 in every cell, and
  *   the 2026-09-26 sweep saw it think at `low`. Gemini 2.5 Flash and Flash
  *   Lite @AI Studio: 0 in every cell.
@@ -256,6 +261,7 @@ const OPENROUTER_NONE: ReadonlyMap<string, "low" | "minimal" | "none"> = new Map
   ["z-ai/glm-5.3-flash", "low"],
   ["openai/gpt-5-mini", "minimal"],
   ["xiaomi/mimo-v2.6-flash", "none"],
+  ["deepseek/deepseek-v4.1-flash-1214", "none"],
 ]);
 
 /**
@@ -349,6 +355,10 @@ export function effortParams(
  * - GLM 5.2 and 5.3 take only `high` and `max`, with no way to turn thinking
  *   off. `none`, `low` and `medium` get `high`, the least they offer.
  * - DeepSeek V4 takes `low` to `max`. `none` gets `low`, its least.
+ * - DeepSeek V4.1 Flash (`deepseek-v4.1-flash`, the 1214 snapshot) takes every
+ *   level, `none` included: 0 reasoning tokens at `none` and 24 to 81 at the
+ *   rest, three calls per level on 2026-12-17. Only this exact id: its `-fast`
+ *   and `-ultra-fast` variants were not measured.
  * - MiMo takes `low`, `medium` and `high`, and `none` (measured 2026-09-27 on
  *   `mimo-v2.6-flash`; cc-proxy maps it to `low` instead).
  * - Every other Go chat model gets the OpenAI spelling, as before.
@@ -366,6 +376,7 @@ function goEffortParams(effort: Effort, model = ""): Record<string, unknown> {
   if (/glm-5[-.p]?[23]/.test(id)) {
     return level(effort === "max" ? "max" : "high");
   }
+  if (id === "deepseek-v4.1-flash") return level(effort);
   if (id.includes("deepseek-v4") || id.includes("minimax")) {
     return level(effort === "none" ? "low" : effort);
   }
