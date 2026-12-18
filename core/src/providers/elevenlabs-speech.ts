@@ -54,6 +54,11 @@ export interface ElevenLabsVoice {
   /** "premade", "cloned", "generated", "professional", ... */
   category?: string;
   languages: string[];
+  /** A short audio sample of the voice, from ElevenLabs' `preview_url`. Kept only as an `https:`
+   *  URL of at most 2,048 characters with no user name or password, so a page can play it in
+   *  `<audio src>` as it is. The premade voices' samples are public MP3 files that need no key
+   *  (checked 2026-12-17). Absent when ElevenLabs sends none, or sends anything else. */
+  previewUrl?: string;
 }
 
 /** A text-to-speech model returned by ElevenLabs `GET /v1/models`. */
@@ -133,6 +138,17 @@ const startsLikeJson = (bytes: Uint8Array) => {
 const HEADER_SAFE = /^[\x20-\x7e]+$/;
 const MAX_PAGES = 20;
 const PAGE_TIMEOUT_MS = 30_000;
+const MAX_PREVIEW_URL = 2_048;
+
+// A page puts this URL in `<audio src>` with no check of its own, so a `javascript:`, `data:` or
+// plain `http:` value, credentials in the URL or an endless string is dropped, never repaired.
+function previewUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > MAX_PREVIEW_URL || !URL.canParse(value))
+    return undefined;
+  const url = new URL(value);
+  const safe = url.protocol === "https:" && !url.username && !url.password;
+  return safe && url.href.length <= MAX_PREVIEW_URL ? url.href : undefined;
+}
 
 /**
  * The error a caller sees: kind, status and retry timing, never the vendor's words, which can
@@ -172,7 +188,8 @@ function redacted(provider: string, baseUrl: string, error: unknown): unknown {
 }
 
 /**
- * The voices an ElevenLabs key can use, through `GET /v2/voices`, up to `max` (default 100).
+ * The voices an ElevenLabs key can use, through `GET /v2/voices`, up to `max` (default 100),
+ * each with its sample URL when ElevenLabs gives a safe one.
  * Throws a `ProviderError` the way a speech call does: a wrong key is `auth`.
  */
 export async function listElevenLabsVoices(config: {
@@ -225,10 +242,12 @@ export async function listElevenLabsVoices(config: {
         continue;
       seen.add(voice.voice_id);
       const verified = Array.isArray(voice.verified_languages) ? voice.verified_languages : [];
+      const preview = previewUrl(voice.preview_url);
       voices.push({
         id: voice.voice_id,
         name: typeof voice.name === "string" && voice.name ? voice.name : voice.voice_id,
         ...(typeof voice.category === "string" ? { category: voice.category } : {}),
+        ...(preview ? { previewUrl: preview } : {}),
         languages: [
           ...new Set(
             verified
