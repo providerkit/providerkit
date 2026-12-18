@@ -353,30 +353,50 @@ describe("listElevenLabsVoices", () => {
   });
 
   it("keeps a sample URL only when a page can play it as it is", async () => {
-    const sample = "https://storage.googleapis.com/eleven-public-prod/premade/voices/a/preview.mp3";
+    // `https://example.com/` is 20 characters, so this path makes a URL of exactly 2,048.
+    const longest = `https://example.com/${"a".repeat(2_024)}.mp3`;
+    const kept: [string, string][] = [
+      [
+        "https://storage.googleapis.com/eleven-public-prod/premade/voices/a/preview.mp3",
+        "https://storage.googleapis.com/eleven-public-prod/premade/voices/a/preview.mp3",
+      ],
+      [" HTTPS://Example.com/a.mp3 ", "https://example.com/a.mp3"],
+      [longest, longest],
+    ];
     const dropped = [
       "http://example.com/a.mp3",
       "javascript:alert(1)",
       "data:audio/mpeg;base64,AAAA",
-      "https://user:pass@example.com/a.mp3",
+      "https://user@example.com/a.mp3",
+      "https://:pass@example.com/a.mp3",
       "not a url",
-      `https://example.com/${"a".repeat(2_048)}.mp3`,
+      `${longest}a`,
+      // Short as sent, past 2,048 once each space becomes %20.
+      `https://example.com/${" ".repeat(1_000)}a.mp3`,
       42,
       null,
     ];
     const fetchImpl: FetchLike = async () =>
       Response.json({
         voices: [
-          { voice_id: "ok", preview_url: sample },
+          ...kept.map(([preview_url], index) => ({ voice_id: `ok${index}`, preview_url })),
           ...dropped.map((preview_url, index) => ({ voice_id: `bad${index}`, preview_url })),
           { voice_id: "none" },
         ],
         has_more: false,
       });
     const voices = await listElevenLabsVoices({ apiKey: "sk", fetchImpl });
-    expect(voices[0]).toStrictEqual({ id: "ok", name: "ok", languages: [], previewUrl: sample });
-    expect(voices).toHaveLength(dropped.length + 2);
-    for (const voice of voices.slice(1)) expect(voice).not.toHaveProperty("previewUrl");
+    expect(voices.slice(0, kept.length).map((voice) => voice.previewUrl)).toEqual(
+      kept.map(([, url]) => url),
+    );
+    expect(voices[0]).toStrictEqual({
+      id: "ok0",
+      name: "ok0",
+      languages: [],
+      previewUrl: kept[0]![1],
+    });
+    expect(voices).toHaveLength(kept.length + dropped.length + 1);
+    for (const voice of voices.slice(kept.length)) expect(voice).not.toHaveProperty("previewUrl");
   });
 
   it("throws auth for a wrong key", async () => {
