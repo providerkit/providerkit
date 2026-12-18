@@ -231,10 +231,11 @@ const { bytes } = await speech.synthesize({ text: "Click Settings." });
 It sends `POST /v1/text-to-speech/{voice_id}` with the key in `xi-api-key`, the text and the
 model (`eleven_multilingual_v2` unless you pass another, such as `eleven_flash_v2_5`). The voice is
 a voice id, not a name: `listElevenLabsVoices` reads the ones the key can use from `GET /v2/voices`,
-with the languages ElevenLabs verified for each. It makes WAV and raw PCM at 24 kHz, MP3 at
-128 kbps and Opus. Those work on every plan; 44.1 kHz PCM and WAV need a Pro plan, so the
-package does not ask for them. ElevenLabs bills per character and states no usage, so
-`characters` is the number to bill by and `usage` stays empty.
+with the languages ElevenLabs verified for each and, when there is one, `previewUrl`: a short
+sample you can put straight into `<audio src>` (only `https:` URLs are kept). It makes WAV and
+raw PCM at 24 kHz, MP3 at 128 kbps and Opus. Those work on every plan; 44.1 kHz PCM and WAV need
+a Pro plan, so the package does not ask for them. ElevenLabs bills per character and states no
+usage, so `characters` is the number to bill by and `usage` stays empty.
 
 A missing or malformed voice id comes back as `invalid` with the code `voice_not_found`, not as
 an unknown model: the fix is another voice. A wrong key is `auth`, no credits is `quota`, a

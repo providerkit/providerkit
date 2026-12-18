@@ -352,6 +352,33 @@ describe("listElevenLabsVoices", () => {
     ).toBe("sk");
   });
 
+  it("keeps a sample URL only when a page can play it as it is", async () => {
+    const sample = "https://storage.googleapis.com/eleven-public-prod/premade/voices/a/preview.mp3";
+    const dropped = [
+      "http://example.com/a.mp3",
+      "javascript:alert(1)",
+      "data:audio/mpeg;base64,AAAA",
+      "https://user:pass@example.com/a.mp3",
+      "not a url",
+      `https://example.com/${"a".repeat(2_048)}.mp3`,
+      42,
+      null,
+    ];
+    const fetchImpl: FetchLike = async () =>
+      Response.json({
+        voices: [
+          { voice_id: "ok", preview_url: sample },
+          ...dropped.map((preview_url, index) => ({ voice_id: `bad${index}`, preview_url })),
+          { voice_id: "none" },
+        ],
+        has_more: false,
+      });
+    const voices = await listElevenLabsVoices({ apiKey: "sk", fetchImpl });
+    expect(voices[0]).toStrictEqual({ id: "ok", name: "ok", languages: [], previewUrl: sample });
+    expect(voices).toHaveLength(dropped.length + 2);
+    for (const voice of voices.slice(1)) expect(voice).not.toHaveProperty("previewUrl");
+  });
+
   it("throws auth for a wrong key", async () => {
     const { fetchImpl } = fake(() => failure(401, "invalid_api_key"));
     await expect(listElevenLabsVoices({ apiKey: "bad", fetchImpl })).rejects.toMatchObject({
