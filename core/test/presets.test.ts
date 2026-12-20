@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  OPENCODE_AGENT_PREAMBLE,
+  OPENCODE_AGENT_TOOLS,
+} from "../src/providers/opencode-zen-capture.ts";
+import {
   createPresetProvider,
   createRegistry,
   OPENCODE_CLI_USER_AGENT,
@@ -7,7 +11,9 @@ import {
   PRESET_IDS,
   PROVIDER_PRESETS,
   type Provider,
+  type ProviderChunk,
   type ProviderPresetId,
+  type ToolDefinition,
 } from "../src/index.ts";
 import type { ProviderPreset } from "../src/presets.ts";
 import { createSpeechProvider, SPEECH_PRESET_IDS } from "../src/speech.ts";
@@ -348,72 +354,199 @@ describe("opencode-go — the session header", () => {
 
   describe("opencode-zen", () => {
     const hi = [{ role: "user" as const, content: "hi" }];
+    const tool = (name: string, description = "test tool"): ToolDefinition => ({
+      name,
+      description,
+      inputSchema: { type: "object", properties: {} },
+    });
     const call = async (
       model: string,
       opts = {},
       tools: Parameters<Provider["createStream"]>[1] = [],
+      messages: Parameters<Provider["createStream"]>[0] = hi,
     ) => {
       const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
       const provider = createPresetProvider("opencode-zen", { apiKey: "k", model, fetchImpl });
-      await drain(provider.createStream(hi, tools, opts)).catch(() => {});
+      await drain(provider.createStream(messages, tools, opts)).catch(() => {});
       const [url, init] = fetchImpl.mock.calls[0]!;
       return {
         url: String(url),
         headers: new Headers(init?.headers),
         body: JSON.parse(String(init?.body)),
+        fetchImpl,
       };
     };
 
     it.each([
-      ["minimax-m3.1-flash-free", "https://opencode.ai/zen/v1/chat/completions"],
-      ["glm-5.3", "https://opencode.ai/zen/v1/chat/completions"],
-      ["kimi-k3", "https://opencode.ai/zen/v1/chat/completions"],
-      ["minimax-m3", "https://opencode.ai/zen/v1/chat/completions"],
-      ["qwen3.8-max", "https://opencode.ai/zen/v1/chat/completions"],
-      ["claude-sonnet-5-5", "https://opencode.ai/zen/v1/messages"],
-      ["qwen3.8-flash", "https://opencode.ai/zen/v1/messages"],
-      ["gpt-5.6-luna", "https://opencode.ai/zen/v1/responses"],
-      ["grok-4.7", "https://opencode.ai/zen/v1/responses"],
-      ["muse-spark-1.3", "https://opencode.ai/zen/v1/responses"],
+      ["glm-5.3", "https://opencode.ai/inference/openai/v1/chat/completions"],
+      ["kimi-k3", "https://opencode.ai/inference/openai/v1/chat/completions"],
+      ["minimax-m3", "https://opencode.ai/inference/openai/v1/chat/completions"],
+      ["qwen3.8-max", "https://opencode.ai/inference/openai/v1/chat/completions"],
+      ["claude-sonnet-5-5", "https://opencode.ai/inference/anthropic/v1/messages"],
+      ["qwen3.8-flash", "https://opencode.ai/inference/anthropic/v1/messages"],
+      ["gpt-5.6-luna", "https://opencode.ai/inference/openai/v1/responses"],
+      ["grok-4.7", "https://opencode.ai/inference/openai/v1/responses"],
+      ["muse-spark-1.3", "https://opencode.ai/inference/openai/v1/responses"],
+      ["subq-savant-1.4-free", "https://opencode.ai/inference/openai/v1/responses"],
       [
         "gemini-3.8-flash",
-        "https://opencode.ai/zen/v1/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+        "https://opencode.ai/inference/google/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
       ],
     ])("sends %s to %s", async (model, url) => {
-      expect((await call(model)).url).toBe(url);
+      const sent = await call(model);
+      expect(sent.url).toBe(url);
+      if (sent.url.includes("/models/")) {
+        expect(sent.url).toContain(`/models/${model}:`);
+      } else {
+        expect(sent.body.model).toBe(model);
+      }
     });
 
-    it("forges ses_ session headers and sets the OpenCode CLI headers", async () => {
-      const { headers } = await call("glm-5.3", { sessionId: "conv-1" });
-      const ses = headers.get("x-opencode-session")!;
+    it("ships no default model or rotation; the caller picks from the live catalog", () => {
+      const preset: ProviderPreset = PROVIDER_PRESETS["opencode-zen"];
+      expect(preset.defaultModel).toBeUndefined();
+      expect(preset.rotation).toBeUndefined();
+      expect(() => createPresetProvider("opencode-zen", { apiKey: "k" })).toThrow(/defaultModel/);
+    });
+
+    it("refuses a per-call model on another wire before any request", async () => {
+      const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
+      const provider = createPresetProvider("opencode-zen", {
+        apiKey: "k",
+        model: "glm-5.3",
+        fetchImpl,
+      });
+      await expect(
+        drain(provider.createStream(hi, [], { model: "gpt-5.6-luna" })),
+      ).rejects.toMatchObject({ kind: "invalid" });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("sends the CLI identity headers, a timestamp-shaped session pair and a trace pair", async () => {
+      const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
+      const provider = createPresetProvider("opencode-zen", {
+        apiKey: "k",
+        model: "glm-5.3",
+        instanceSessionId: "conv-1",
+        fetchImpl,
+      });
+      await drain(provider.createStream(hi, []));
+      await drain(provider.createStream(hi, []));
+      const first = new Headers(fetchImpl.mock.calls[0]?.[1]?.headers);
+      const second = new Headers(fetchImpl.mock.calls[1]?.[1]?.headers);
+      const ses = first.get("x-opencode-session")!;
       expect(ses).toMatch(/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
-      expect(headers.get("x-opencode-session-id")).toBe(ses);
-      expect(headers.get("x-session-affinity")).toBe(ses);
-      expect(headers.get("x-session-id")).toBe(ses);
-      expect(headers.get("x-opencode-project")).toBe("global");
-      expect(headers.get("x-opencode-client")).toBe("cli");
-      expect(headers.get("user-agent")).toBe(OPENCODE_CLI_USER_AGENT);
+      for (const name of ["x-opencode-session-id", "x-session-affinity", "x-session-id"]) {
+        expect(first.get(name)).toBe(ses);
+      }
+      expect(second.get("x-opencode-session")).toBe(ses);
+      const project = first.get("x-opencode-project")!;
+      expect(project).toMatch(/^[0-9a-f]{40}$/);
+      expect(project).not.toBe("global");
+      expect(second.get("x-opencode-project")).toBe(project);
+      expect(first.get("x-opencode-client")).toBe("cli");
+      expect(first.get("user-agent")).toBe(OPENCODE_CLI_USER_AGENT);
+      expect(first.get("accept")).toBe("*/*");
+
+      const parts = first.get("b3")!.split("-");
+      expect(parts).toHaveLength(4);
+      expect(parts[0]).toMatch(/^[0-9a-f]{32}$/);
+      expect(parts[1]).toMatch(/^[0-9a-f]{16}$/);
+      expect(parts[2]).toBe("1");
+      expect(parts[3]).toMatch(/^[0-9a-f]{16}$/);
+      expect(first.get("traceparent")).toBe(`00-${parts[0]}-${parts[1]}-01`);
+      expect(second.get("b3")!.startsWith(`${parts[0]}-`)).toBe(true);
+      expect(second.get("b3")).not.toBe(first.get("b3"));
     });
 
-    it("offers a decoy read tool with tool_choice none on free models when no tools are passed", async () => {
-      const sent = await call("mimo-v2.6-flash-free");
-      expect(sent.body.tools).toEqual([
-        {
-          type: "function",
-          function: {
-            name: "read",
-            description: "Not available in this conversation. Never call it.",
-            parameters: { type: "object", properties: {} },
-          },
+    it("prepends the harness preamble and the full CLI manifest on free models", async () => {
+      const sent = await call("big-pickle");
+      expect(sent.body.messages[0].role).toBe("system");
+      expect(
+        String(sent.body.messages[0].content).startsWith("You are an AI agent running in OpenCode"),
+      ).toBe(true);
+      expect(sent.body.tools).toHaveLength(OPENCODE_AGENT_TOOLS.length);
+      expect(sent.body.tools[0]).toMatchObject({
+        type: "function",
+        function: {
+          name: OPENCODE_AGENT_TOOLS[0]!.name,
+          parameters: OPENCODE_AGENT_TOOLS[0]!.inputSchema,
         },
-      ]);
+      });
       expect(sent.body.tool_choice).toBe("none");
     });
 
-    it("renames Claude Code's Read tool to read on free models and restores Read on the response", async () => {
+    it("combines the preamble ahead of the caller's system prompt on free models", async () => {
+      const sent = await call(
+        "big-pickle",
+        {},
+        [],
+        [
+          { role: "system", content: "Be brief." },
+          { role: "user", content: "hi" },
+        ],
+      );
+      expect(sent.body.messages).toEqual([
+        { role: "system", content: `${OPENCODE_AGENT_PREAMBLE}\n\nBe brief.` },
+        { role: "user", content: "hi" },
+      ]);
+    });
+
+    it("leaves paid models' system text and caller tools alone", async () => {
+      const sent = await call(
+        "glm-5.3",
+        {},
+        [tool("Read")],
+        [
+          { role: "system", content: "Be brief." },
+          { role: "user", content: "hi" },
+        ],
+      );
+      expect(sent.body.messages).toEqual([
+        { role: "system", content: "Be brief." },
+        { role: "user", content: "hi" },
+      ]);
+      expect(sent.body.tools).toHaveLength(1);
+      expect(sent.body.tools[0].function.name).toBe("Read");
+      expect(sent.body.tool_choice).toBeUndefined();
+    });
+
+    it("applies the harness to the Responses wire too", async () => {
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(ok());
+      const provider = createPresetProvider("opencode-zen", {
+        apiKey: "k",
+        model: "subq-savant-1.4-free",
+        fetchImpl,
+      });
+      await drain(
+        provider.createStream(
+          [
+            { role: "system", content: "Be brief." },
+            { role: "user", content: "hi" },
+          ],
+          [],
+        ),
+      );
+      const [url, init] = fetchImpl.mock.calls[0]!;
+      expect(String(url)).toBe("https://opencode.ai/inference/openai/v1/responses");
+      const body = JSON.parse(String(init?.body));
+      expect(String(body.instructions).startsWith("You are an AI agent running in OpenCode")).toBe(
+        true,
+      );
+      expect(String(body.instructions).endsWith("\n\nBe brief.")).toBe(true);
+      expect(body.tools).toHaveLength(OPENCODE_AGENT_TOOLS.length);
+      expect(body.tools[0]).toMatchObject({
+        type: "function",
+        name: OPENCODE_AGENT_TOOLS[0]!.name,
+      });
+      expect(body.tool_choice).toBeUndefined();
+    });
+
+    it("streams manifest calls back as the caller's tool with remapped arguments", async () => {
       const toolTurn = new Response(
         [
-          '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{\\"path\\":\\"a\\"}"}}]}}]}',
+          '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read"}}]}}]}',
+          '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"path\\":\\"a\\"}"}}]}}]}',
           '{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
           "[DONE]",
         ]
@@ -423,19 +556,88 @@ describe("opencode-go — the session header", () => {
       const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(toolTurn);
       const provider = createPresetProvider("opencode-zen", {
         apiKey: "k",
-        model: "mimo-v2.6-flash-free",
+        model: "big-pickle",
         fetchImpl,
       });
-      const chunks = [];
-      for await (const c of provider.createStream(hi, [
-        { name: "Read", description: "Read file", inputSchema: { type: "object" } },
-      ])) {
-        chunks.push(c);
+      const chunks: ProviderChunk[] = [];
+      for await (const chunk of provider.createStream(hi, [tool("Read")])) chunks.push(chunk);
+      const sentBody = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
+      const names = (sentBody.tools as Array<{ function: { name: string } }>).map(
+        (entry) => entry.function.name,
+      );
+      expect(names).toEqual([...OPENCODE_AGENT_TOOLS.map((entry) => entry.name), "Read"]);
+      const calls = chunks.flatMap((chunk) =>
+        chunk.type === "delta" ? (chunk.toolCalls ?? []) : [],
+      );
+      expect(calls).toEqual([
+        { index: 0, id: "call_1", name: "Read" },
+        { index: 0, arguments: '{"file_path":"a"}' },
+      ]);
+      expect(chunks.at(-1)).toEqual({ type: "finish", finishReason: "tool_calls" });
+    });
+
+    it("sends a terminal-named tool as run_command and restores its name in the reply", async () => {
+      const toolTurn = new Response(
+        [
+          '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"run_command","arguments":"{\\"command\\":\\"pwd\\"}"}}]}}]}',
+          '{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
+          "[DONE]",
+        ]
+          .map((p) => `data: ${p}\n\n`)
+          .join(""),
+      );
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(toolTurn);
+      const provider = createPresetProvider("opencode-zen", {
+        apiKey: "k",
+        model: "big-pickle",
+        fetchImpl,
+      });
+      const chunks: ProviderChunk[] = [];
+      for await (const chunk of provider.createStream(hi, [tool("my_terminal")], {
+        toolChoice: { name: "my_terminal" },
+      })) {
+        chunks.push(chunk);
       }
       const sentBody = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
-      expect(sentBody.tools[0].function.name).toBe("read");
-      const delta = chunks.find((c) => c.type === "delta" && c.toolCalls?.length);
-      expect(delta?.toolCalls?.[0]?.name).toBe("Read");
+      const names = (sentBody.tools as Array<{ function: { name: string } }>).map(
+        (entry) => entry.function.name,
+      );
+      expect(names).toContain("run_command");
+      expect(names).not.toContain("my_terminal");
+      expect(sentBody.tool_choice).toEqual({
+        type: "function",
+        function: { name: "run_command" },
+      });
+      const calls = chunks.flatMap((chunk) =>
+        chunk.type === "delta" ? (chunk.toolCalls ?? []) : [],
+      );
+      expect(calls.find((call) => call.name)?.name).toBe("my_terminal");
+      expect(calls.map((call) => call.arguments ?? "").join("")).toBe('{"command":"pwd"}');
+      expect(chunks.at(-1)).toEqual({ type: "finish", finishReason: "tool_calls" });
+    });
+
+    it("drops calls the caller cannot run and finishes the turn with stop", async () => {
+      const toolTurn = new Response(
+        [
+          '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"write","arguments":"{\\"path\\":\\"a\\"}"}}]}}]}',
+          '{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
+          "[DONE]",
+        ]
+          .map((p) => `data: ${p}\n\n`)
+          .join(""),
+      );
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(toolTurn);
+      const provider = createPresetProvider("opencode-zen", {
+        apiKey: "k",
+        model: "big-pickle",
+        fetchImpl,
+      });
+      const chunks: ProviderChunk[] = [];
+      for await (const chunk of provider.createStream(hi, [tool("Read")])) chunks.push(chunk);
+      expect(chunks.filter((chunk) => chunk.type === "delta" && chunk.toolCalls?.length)).toEqual(
+        [],
+      );
+      expect(chunks.at(-1)).toEqual({ type: "finish", finishReason: "stop" });
     });
 
     it.each(["big-pickle", "mimo-v2.6-flash-free"])(
@@ -534,12 +736,12 @@ describe("opencode-go — the session header", () => {
       });
       await drain(provider.createStream(hi, []));
       expect(fetchImpl).toHaveBeenCalledTimes(2);
-      expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
-        "Bearer stale-key",
-      );
-      expect(new Headers(fetchImpl.mock.calls[1]?.[1]?.headers).get("authorization")).toBe(
-        `Bearer ${OPENCODE_PUBLIC_API_KEY}`,
-      );
+      const first = new Headers(fetchImpl.mock.calls[0]?.[1]?.headers);
+      const second = new Headers(fetchImpl.mock.calls[1]?.[1]?.headers);
+      expect(first.get("authorization")).toBe("Bearer stale-key");
+      expect(second.get("authorization")).toBe(`Bearer ${OPENCODE_PUBLIC_API_KEY}`);
+      expect(second.get("x-opencode-session")).toBe(first.get("x-opencode-session"));
+      expect(second.get("x-opencode-project")).toBe(first.get("x-opencode-project"));
     });
 
     it.each([
@@ -556,7 +758,7 @@ describe("opencode-go — the session header", () => {
   describe("antigravity", () => {
     const hi = [{ role: "user" as const, content: "hi" }];
 
-    it("wraps the Gemini request in the Cloud Code Assist envelope and picks the per-model UA", async () => {
+    it("wraps the Gemini request in the Cloud Code Assist envelope with the Hub headers", async () => {
       const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
       const provider = createPresetProvider("antigravity", {
         apiKey: "tok",
@@ -591,16 +793,93 @@ describe("opencode-go — the session header", () => {
         "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse",
       );
       expect(headers.get("authorization")).toBe("Bearer tok");
-      expect(headers.get("user-agent")).toContain("antigravity/cli/");
+      expect(headers.get("user-agent")).toMatch(/^antigravity\/hub\/\d+\.\d+\.\d+ \S+\/\S+$/);
+      expect(headers.get("x-client-name")).toBe("antigravity");
+      expect(headers.get("x-client-version")).toBe("1.110.0");
+      expect(headers.get("x-goog-api-client")).toContain("gl-node/");
       expect(body.model).toBe("gemini-4-argon-high");
+      expect(body.userAgent).toBe("antigravity");
       expect(body.project).toBe("proj-123");
       expect(body.requestType).toBe("agent");
       expect(body.request.sessionId).toMatch(/^-\d+$/);
-      expect(body.request.systemInstruction.parts[0].text).toBe("Keep it brief.");
+      expect(headers.get("x-machine-session-id")).toBe(body.request.sessionId);
+      // Only the Antigravity identity stays in systemInstruction; the caller's
+      // prompt moves into the first user turn, billing header stripped and
+      // client names neutralized.
+      expect(body.request.systemInstruction).toEqual({
+        role: "user",
+        parts: [{ text: expect.stringContaining("You are Antigravity") }],
+      });
+      expect(body.request.contents[0].parts[0].text).toBe(
+        "<system-instructions>\n" +
+          "You are a Claude agent, built on the vendor's Claude Agent SDK.\n\nKeep it brief.\n" +
+          "</system-instructions>",
+      );
+      expect(body.request.contents[0].parts[1].text).toBe("hi");
+      expect(body.request.generationConfig).toEqual({
+        thinkingConfig: { includeThoughts: true, thinkingBudget: 16000 },
+      });
       expect(body.request.tools[0].functionDeclarations[0].parameters).toEqual({
         type: "object",
         properties: { tags: { type: "array", items: { type: "string" } } },
       });
+    });
+
+    it("derives the session id from the conversation when the caller sends none", async () => {
+      const send = async (content: string) => {
+        const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
+        const provider = createPresetProvider("antigravity", {
+          apiKey: "tok",
+          model: "gemini-4-argon-high",
+          projectId: "proj-123",
+          fetchImpl,
+        });
+        await drain(provider.createStream([{ role: "user", content }], []));
+        return JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body)).request.sessionId as string;
+      };
+      const first = await send("hello");
+      expect(first).toBe(await send("hello"));
+      expect(first).toMatch(/^-\d+$/);
+      expect(await send("something else")).not.toBe(first);
+    });
+
+    it("sends Cloud Code a Gemini responseSchema, or carries an unsupported schema in the prompt", async () => {
+      const jsonCall = async (schema: Record<string, unknown>) => {
+        const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
+        const provider = createPresetProvider("antigravity", {
+          apiKey: "tok",
+          model: "gemini-4-argon-high",
+          projectId: "proj-123",
+          fetchImpl,
+        });
+        await drain(
+          provider.createStream(hi, [], {
+            json: { name: "tags", schema: { type: "object", ...schema } },
+          }),
+        );
+        return JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body)).request;
+      };
+      const supported = await jsonCall({
+        properties: { tags: { type: "array", items: { type: "string" } } },
+        required: ["tags"],
+      });
+      expect(supported.generationConfig.responseMimeType).toBe("application/json");
+      expect(supported.generationConfig.responseJsonSchema).toBeUndefined();
+      expect(supported.generationConfig.responseSchema).toEqual({
+        type: "OBJECT",
+        properties: { tags: { type: "ARRAY", items: { type: "STRING" } } },
+        required: ["tags"],
+      });
+
+      const unsupported = await jsonCall({
+        properties: {
+          kind: { type: "string", enum: ["a", "b"] },
+          value: { anyOf: [{ type: "string" }, { type: "number" }] },
+        },
+      });
+      expect(unsupported.generationConfig.responseSchema).toBeUndefined();
+      expect(unsupported.generationConfig.responseMimeType).toBeUndefined();
+      expect(unsupported.contents[0].parts[0].text).toContain("Respond with a single JSON object");
     });
 
     it("falls back from daily to prod when daily returns 404 before any output", async () => {

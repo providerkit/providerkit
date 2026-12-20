@@ -7,6 +7,7 @@ import { ProviderError } from "../src/errors.ts";
 import type { HostedTool } from "../src/hosted.ts";
 import type { GeminiConfig } from "../src/index.ts";
 import {
+  ANTIGRAVITY_USER_AGENT,
   antigravityUserAgent,
   createGeminiProvider,
   toGeminiContents,
@@ -923,12 +924,247 @@ describe("toGeminiContents", () => {
 });
 
 describe("antigravityUserAgent", () => {
-  it("serves Gemini Argon models to the CLI and every other model to the IDE", () => {
-    expect(antigravityUserAgent("gemini-4-argon-high")).toContain("antigravity/cli/");
-    expect(antigravityUserAgent("antigravity/gemini-4-argon-high")).toContain("antigravity/cli/");
-    expect(antigravityUserAgent("gemini-9-argon-xhigh")).toContain("antigravity/cli/");
-    expect(antigravityUserAgent("gemini-3.8-flash-medium")).toContain("antigravity/ide/");
-    expect(antigravityUserAgent("claude-opus-5-5-high")).toContain("antigravity/ide/");
+  it("returns the Hub User-Agent for every model", () => {
+    for (const model of [
+      "gemini-4-argon-high",
+      "antigravity/gemini-4-argon-high",
+      "gemini-9-argon-xhigh",
+      "gemini-3.8-flash-medium",
+      "claude-opus-5-5-high",
+    ]) {
+      expect(antigravityUserAgent(model)).toBe(ANTIGRAVITY_USER_AGENT);
+      expect(antigravityUserAgent(model)).toMatch(/^antigravity\/hub\/\d+\.\d+\.\d+ \S+\/\S+$/);
+    }
+  });
+});
+
+describe("Antigravity wire", () => {
+  interface AgRequest {
+    contents: { role: string; parts: Record<string, unknown>[] }[];
+    generationConfig: Record<string, unknown>;
+    systemInstruction?: unknown;
+    toolConfig?: unknown;
+  }
+  // The recorded body is JSON the test itself wrote; this narrows its envelope.
+  const requestOf = (seen: { body: Record<string, unknown> }[], index = 0): AgRequest =>
+    (seen[index]!.body as unknown as { request: AgRequest }).request;
+  const antigravity = (
+    fetchImpl: typeof fetch,
+    model: string,
+    config: Record<string, unknown> = {},
+  ) =>
+    createGeminiProvider({
+      apiKey: "k",
+      model,
+      id: "antigravity",
+      baseUrl: "https://daily-cloudcode-pa.googleapis.com",
+      path: "/v1internal:streamGenerateContent?alt=sse",
+      projectId: "proj-1",
+      fetchImpl,
+      ...config,
+    });
+  const toolHistory: ChatMessage[] = [
+    { role: "user", content: "go" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [
+        { id: "call_1", name: "save", arguments: "{}" },
+        { id: "call_2", name: "save", arguments: "{}" },
+      ],
+    },
+    { role: "tool", toolCallId: "call_1", name: "save", content: "ok" },
+    { role: "tool", toolCallId: "call_2", name: "save", content: "ok" },
+  ];
+  const save: ToolDefinition = {
+    name: "save",
+    description: "Save",
+    inputSchema: { type: "object", properties: {} },
+  };
+
+  it("derives Gemini thinking budgets from maxTokens and caps maxOutputTokens", async () => {
+    const cases: [number | undefined, Record<string, unknown>][] = [
+      [undefined, { thinkingConfig: { includeThoughts: true, thinkingBudget: 16000 } }],
+      [
+        100_000,
+        {
+          maxOutputTokens: 65_536,
+          thinkingConfig: { includeThoughts: true, thinkingBudget: 16000 },
+        },
+      ],
+      [
+        16_000,
+        {
+          maxOutputTokens: 32_000,
+          thinkingConfig: { includeThoughts: true, thinkingBudget: 16000 },
+        },
+      ],
+      [
+        1_000,
+        { maxOutputTokens: 1_000, thinkingConfig: { includeThoughts: true, thinkingBudget: 32 } },
+      ],
+      [
+        200,
+        { maxOutputTokens: 200, thinkingConfig: { includeThoughts: false, thinkingBudget: 32 } },
+      ],
+    ];
+    for (const [maxTokens, expected] of cases) {
+      const { seen, fetchImpl } = recorder(TEXT_TURN);
+      await collect(
+        antigravity(fetchImpl, "gemini-4-argon-high").createStream(
+          HI,
+          [],
+          maxTokens === undefined ? {} : { maxTokens },
+        ),
+      );
+      expect(requestOf(seen).generationConfig).toEqual(expected);
+    }
+    const claude = recorder(TEXT_TURN);
+    await collect(
+      antigravity(claude.fetchImpl, "claude-opus-5-5-high").createStream(HI, [], {
+        maxTokens: 100_000,
+      }),
+    );
+    expect(requestOf(claude.seen).generationConfig).toEqual({
+      maxOutputTokens: 100_000,
+    });
+  });
+
+  it("replays unsigned function calls with Cloud Code's placeholder signature", async () => {
+    const gemini = recorder(TEXT_TURN);
+    await collect(
+      antigravity(gemini.fetchImpl, "gemini-4-argon-high").createStream(toolHistory, []),
+    );
+    expect(requestOf(gemini.seen).contents[1]!.parts).toEqual([
+      {
+        functionCall: { id: "call_1", name: "save", args: {} },
+        thoughtSignature: "skip_thought_signature_validator",
+      },
+      {
+        functionCall: { id: "call_2", name: "save", args: {} },
+        thoughtSignature: "skip_thought_signature_validator",
+      },
+    ]);
+
+    const signed = recorder(TEXT_TURN);
+    const history = toolHistory.map((message) =>
+      message.role === "assistant"
+        ? {
+            ...message,
+            toolCalls: [
+              { ...message.toolCalls![0]!, thoughtSignature: "sig-real" },
+              message.toolCalls![1]!,
+            ],
+          }
+        : message,
+    );
+    await collect(antigravity(signed.fetchImpl, "gemini-4-argon-high").createStream(history, []));
+    expect(requestOf(signed.seen).contents[1]!.parts).toEqual([
+      {
+        functionCall: { id: "call_1", name: "save", args: {} },
+        thoughtSignature: "sig-real",
+      },
+      {
+        functionCall: { id: "call_2", name: "save", args: {} },
+        thoughtSignature: "skip_thought_signature_validator",
+      },
+    ]);
+
+    const claude = recorder(TEXT_TURN);
+    await collect(
+      antigravity(claude.fetchImpl, "claude-opus-5-5-high").createStream(toolHistory, []),
+    );
+    const request = requestOf(claude.seen);
+    expect(request.contents[1]!.parts).toEqual([
+      {
+        functionCall: { id: "call_1", name: "save", args: {} },
+        thoughtSignature: "skip_thought_signature_validator",
+      },
+      { functionCall: { id: "call_2", name: "save", args: {} } },
+    ]);
+    expect(request.toolConfig).toEqual({ functionCallingConfig: { mode: "VALIDATED" } });
+  });
+
+  it("moves the caller prompt into the first user turn and neutralizes client identity", async () => {
+    const system =
+      "x-anthropic-billing-header: cc_version=2;\nYou are Claude Code, Anthropic's official CLI for Claude.";
+    const { seen, fetchImpl } = recorder(TEXT_TURN);
+    await collect(
+      antigravity(fetchImpl, "gemini-4-argon-high").createStream(
+        [{ role: "system", content: system }, ...HI],
+        [],
+      ),
+    );
+    const request = requestOf(seen);
+    expect(request.systemInstruction).toEqual({
+      role: "user",
+      parts: [{ text: expect.stringContaining("You are Antigravity") }],
+    });
+    expect(request.contents[0]).toEqual({
+      role: "user",
+      parts: [
+        {
+          text:
+            "<system-instructions>\n" +
+            "You are the assistant, the vendor's official CLI for Claude.\n" +
+            "</system-instructions>",
+        },
+        { text: "hi" },
+      ],
+    });
+
+    const modelFirst = recorder(TEXT_TURN);
+    await collect(
+      antigravity(modelFirst.fetchImpl, "gemini-4-argon-high").createStream(
+        [
+          { role: "system", content: "Be brief." },
+          { role: "assistant", content: "hello" },
+          { role: "user", content: "again" },
+        ],
+        [],
+      ),
+    );
+    expect(requestOf(modelFirst.seen).contents).toEqual([
+      {
+        role: "user",
+        parts: [{ text: "<system-instructions>\nBe brief.\n</system-instructions>" }],
+      },
+      { role: "model", parts: [{ text: "hello" }] },
+      { role: "user", parts: [{ text: "again" }] },
+    ]);
+  });
+
+  it("maps tool choices for Cloud Code and drops a pin on an undeclared function", async () => {
+    const send = async (choice: ToolChoice) => {
+      const { seen, fetchImpl } = recorder(TEXT_TURN);
+      await collect(
+        antigravity(fetchImpl, "gemini-4-argon-high").createStream(HI, [save], {
+          toolChoice: choice,
+        }),
+      );
+      return requestOf(seen).toolConfig;
+    };
+    expect(await send("auto")).toEqual({ functionCallingConfig: { mode: "AUTO" } });
+    expect(await send({ name: "save" })).toEqual({
+      functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["save"] },
+    });
+    expect(await send({ name: "missing" })).toBeUndefined();
+  });
+
+  it("dedupes stop sequences, drops empty ones, and caps them at five", async () => {
+    const sequences = ["a", "", "a", "b", "c", "d", "e", "f"];
+    const native = recorder(TEXT_TURN);
+    await collect(provider(native.fetchImpl).createStream(HI, [], { stopSequences: sequences }));
+    expect(
+      (native.seen[0]!.body.generationConfig as { stopSequences?: unknown }).stopSequences,
+    ).toEqual(["a", "b", "c", "d", "e"]);
+    const ag = recorder(TEXT_TURN);
+    await collect(
+      antigravity(ag.fetchImpl, "gemini-4-argon-high").createStream(HI, [], {
+        stopSequences: sequences,
+      }),
+    );
+    expect(requestOf(ag.seen).generationConfig.stopSequences).toEqual(["a", "b", "c", "d", "e"]);
   });
 });
 

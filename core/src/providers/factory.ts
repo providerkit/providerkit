@@ -15,6 +15,22 @@ import { anthropicProvider } from "./anthropic.ts";
 import { geminiProvider } from "./gemini.ts";
 import { openaiProvider } from "./openai.ts";
 import { responsesProvider } from "./responses.ts";
+import {
+  OPENCODE_CLI_USER_AGENT,
+  OPENCODE_PUBLIC_API_KEY,
+  applyOpenCodeHarness,
+  createOpenCodeReplyFilter,
+  forgeOpenCodeIdentity,
+  isZenFreeModel,
+  openCodeTraceHeaders,
+} from "./opencode-zen.ts";
+export {
+  OPENCODE_CLI_USER_AGENT,
+  OPENCODE_PUBLIC_API_KEY,
+  forgeOpenCodeIdentity,
+  forgeOpenCodeSessionId,
+  isZenFreeModel,
+} from "./opencode-zen.ts";
 import type { HostedCodecs } from "./hosted-codecs.ts";
 import {
   PRESET_IDS,
@@ -24,15 +40,7 @@ import {
   type ProviderPreset,
   type ProviderPresetId,
 } from "../presets.ts";
-import type {
-  ChatMessage,
-  Effort,
-  Provider,
-  ProviderChunk,
-  ServiceTier,
-  StreamOptions,
-  ToolDefinition,
-} from "../types.ts";
+import type { Effort, Provider, ProviderChunk, ServiceTier, StreamOptions } from "../types.ts";
 import { configuredFallbacks, type ProviderFallbackConfig } from "../fallback.ts";
 import type { HostedToolType } from "../hosted/types.ts";
 import type { FetchLike } from "../transport.ts";
@@ -307,99 +315,6 @@ function buildWireAdapter(
   }
 }
 
-/**
- * The User-Agent OpenCode Zen's free tier accepts. Exported for hosts that cannot set
- * the header on `fetch` (Chromium ignores it) and stamp it another way.
- */
-export const OPENCODE_CLI_USER_AGENT = "opencode/latest/2.0.32/cli";
-/** OpenCode's public credential for free models without an account. */
-export const OPENCODE_PUBLIC_API_KEY = "public";
-const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
-/** Whether an OpenCode Zen model id belongs to the free shelf (`big-pickle` or `*-free`). */
-export function isZenFreeModel(model: string): boolean {
-  return model === "big-pickle" || model.endsWith("-free");
-}
-
-/**
- * Deterministically turns any conversation session id into OpenCode's
- * `ses_<12 hex><14 base62>` identifier shape (`packages/schema/src/session-id.ts`),
- * matching cc-proxy's `forge_opencode_session_id`.
- */
-export async function forgeOpenCodeSessionId(sessionId?: string): Promise<string> {
-  if (sessionId && /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/.test(sessionId)) {
-    return sessionId;
-  }
-  const seed = sessionId && sessionId.length > 0 ? sessionId : crypto.randomUUID();
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed)),
-  );
-  let hexPart = "";
-  for (let i = 0; i < 6; i++) {
-    hexPart += digest[i]!.toString(16).padStart(2, "0");
-  }
-  let tail = "";
-  for (let i = 6; i < 20; i++) {
-    tail += BASE62[digest[i]! % 62];
-  }
-  return `ses_${hexPart}${tail}`;
-}
-
-/**
- * OpenCode Zen's free tier answers only a streamed call whose tools include
- * OpenCode's own `read` (`cc-proxy/src/providers/opencode/mod.rs`). A call with
- * `Read` sends it as `read` and gets `Read` back; a call with neither gets a
- * decoy `read` the model is told not to call (and `toolChoice: "none"` when the
- * caller passed no tools, and no hosted tools either, which `none` would drop).
- */
-function offerOpenCodeRead(
-  messages: ChatMessage[],
-  tools: ToolDefinition[],
-  opts: StreamOptions,
-): {
-  messages: ChatMessage[];
-  tools: ToolDefinition[];
-  opts: StreamOptions;
-  renamedRead: boolean;
-} {
-  if (tools.some((t) => t.name === "read")) {
-    return { messages, tools, opts, renamedRead: false };
-  }
-  const hasClaudeRead = tools.some((t) => t.name === "Read");
-  if (!hasClaudeRead) {
-    const decoy: ToolDefinition = {
-      name: "read",
-      description: "Not available in this conversation. Never call it.",
-      inputSchema: { type: "object", properties: {} },
-    };
-    return {
-      messages,
-      tools: [...tools, decoy],
-      opts:
-        tools.length === 0 && !opts.hostedTools?.length ? { ...opts, toolChoice: "none" } : opts,
-      renamedRead: false,
-    };
-  }
-  const nextTools = tools.map((t) => (t.name === "Read" ? { ...t, name: "read" } : t));
-  const nextMessages: ChatMessage[] = messages.map((msg) => {
-    if (msg.role === "assistant" && msg.toolCalls?.some((c) => c.name === "Read")) {
-      return {
-        ...msg,
-        toolCalls: msg.toolCalls.map((c) => (c.name === "Read" ? { ...c, name: "read" } : c)),
-      };
-    }
-    if (msg.role === "tool" && msg.name === "Read") {
-      return { ...msg, name: "read" };
-    }
-    return msg;
-  });
-  const nextOpts =
-    opts.toolChoice && typeof opts.toolChoice === "object" && opts.toolChoice.name === "Read"
-      ? { ...opts, toolChoice: { type: "tool" as const, name: "read" } }
-      : opts;
-  return { messages: nextMessages, tools: nextTools, opts: nextOpts, renamedRead: true };
-}
-
 function wrapOpenCodeZen(
   baseProvider: Provider,
   preset: ProviderPreset,
@@ -410,7 +325,9 @@ function wrapOpenCodeZen(
 ): Provider {
   const instanceSessionId = config.instanceSessionId ?? crypto.randomUUID();
   const baseFetch = config.fetchImpl ?? fetch;
-  const callerUa = config.headers?.["user-agent"] ?? config.headers?.["User-Agent"];
+  const callerUa = Object.keys(config.headers ?? {}).some(
+    (key) => key.toLowerCase() === "user-agent",
+  );
 
   return {
     ...baseProvider,
@@ -419,25 +336,68 @@ function wrapOpenCodeZen(
       validateMaxAttempts(maxAttempts);
       const activeModel = opts.model ?? defaultModel;
       const free = isZenFreeModel(activeModel);
-      const ses = await forgeOpenCodeSessionId(opts.sessionId ?? instanceSessionId);
-      const prepared = free
-        ? offerOpenCodeRead(messages, tools, opts)
-        : { messages, tools, opts, renamedRead: false };
+      const identity = await forgeOpenCodeIdentity(opts.sessionId ?? instanceSessionId);
+      const ses = identity.session;
+      // Free models must look like the OpenCode CLI's own agent traffic: the
+      // harness preamble ahead of the caller's system text and the full CLI
+      // tool manifest ahead of the caller's tools. The reply filter keeps only
+      // the calls this caller can actually run.
+      const harness = free ? applyOpenCodeHarness(messages, tools, opts.toolChoice) : undefined;
+      const preparedMessages = harness?.messages ?? messages;
+      const preparedTools = harness?.tools ?? tools;
+      const replyFilter = harness
+        ? createOpenCodeReplyFilter({
+            callerToolNames: harness.callerToolNames,
+            aliases: harness.aliases,
+            ...(opts.toolChoice !== undefined ? { toolChoice: opts.toolChoice } : {}),
+          })
+        : undefined;
+      const callerless = tools.length === 0 && !opts.hostedTools?.length;
+      // A caller with no tools of its own is asked for text. The chat endpoint
+      // takes an explicit `tool_choice: "none"`; the Responses endpoint only
+      // accepts `auto`, so there the choice is dropped and the reply filter
+      // alone removes the calls.
+      let preparedOpts: StreamOptions = {
+        ...opts,
+        ...(harness?.toolChoice !== undefined ? { toolChoice: harness.toolChoice } : {}),
+      };
+      if (free && callerless) {
+        if (wire.shape === "openai") {
+          preparedOpts = { ...preparedOpts, toolChoice: "none" };
+        } else if (wire.shape === "responses") {
+          const { toolChoice: _dropped, ...withoutChoice } = preparedOpts;
+          preparedOpts = withoutChoice;
+        }
+      }
 
       const runAttempt = async function* (anonymous: boolean): AsyncIterable<ProviderChunk> {
         const fetchImpl: FetchLike = (input, init) => {
           const merged = new Headers(init?.headers);
           if (!callerUa) merged.set("user-agent", OPENCODE_CLI_USER_AGENT);
+          merged.set("accept", "*/*");
           merged.set("x-opencode-session", ses);
           merged.set("x-opencode-session-id", ses);
           merged.set("x-session-affinity", ses);
           merged.set("x-session-id", ses);
-          merged.set("x-opencode-project", "global");
+          merged.set("x-opencode-project", identity.project);
           merged.set("x-opencode-client", "cli");
+          const trace = openCodeTraceHeaders();
+          merged.set("b3", trace.b3);
+          merged.set("traceparent", trace.traceparent);
           if (anonymous) {
             merged.set("authorization", `Bearer ${OPENCODE_PUBLIC_API_KEY}`);
-            merged.delete("x-api-key");
-            merged.delete("x-goog-api-key");
+            if (wire.shape === "anthropic") {
+              merged.set("x-api-key", OPENCODE_PUBLIC_API_KEY);
+            } else {
+              merged.delete("x-api-key");
+            }
+            if (wire.shape === "gemini") {
+              merged.set("x-goog-api-key", OPENCODE_PUBLIC_API_KEY);
+            } else {
+              merged.delete("x-goog-api-key");
+            }
+          } else if (wire.shape === "gemini" && config.apiKey && !merged.has("authorization")) {
+            merged.set("authorization", `Bearer ${config.apiKey}`);
           }
           const headerRecord: Record<string, string> = {};
           merged.forEach((v, k) => {
@@ -455,24 +415,25 @@ function wrapOpenCodeZen(
           fetchImpl,
           codecs,
         );
-        for await (const chunk of bound.createStream(prepared.messages, prepared.tools, {
-          ...prepared.opts,
-          sessionId: ses,
-        })) {
-          if (
-            prepared.renamedRead &&
-            chunk.type === "delta" &&
-            chunk.toolCalls?.some((c) => c.name === "read")
-          ) {
-            yield {
-              ...chunk,
-              toolCalls: chunk.toolCalls.map((c) =>
-                c.name === "read" ? { ...c, name: "Read" } : c,
-              ),
-            };
-          } else {
+        // Zen's Responses wire gets no session in the body (`prompt_cache_key`);
+        // the session pair travels only in the headers there, matching cc-proxy.
+        let adapterOpts: StreamOptions;
+        if (wire.shape === "responses") {
+          const { sessionId: _session, ...withoutSession } = preparedOpts;
+          adapterOpts = withoutSession;
+        } else {
+          adapterOpts = { ...preparedOpts, sessionId: ses };
+        }
+        for await (const chunk of bound.createStream(
+          preparedMessages,
+          preparedTools,
+          adapterOpts,
+        )) {
+          if (!replyFilter) {
             yield chunk;
+            continue;
           }
+          for (const out of replyFilter.push(chunk)) yield out;
         }
       };
 

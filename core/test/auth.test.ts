@@ -417,7 +417,12 @@ describe("the other flows", () => {
     expect(cred.refreshToken).toBe("1//ref1");
     expect(cred.account).toBe("dev@example.com");
     expect(cred.projectId).toBe("cca-proj-42");
-    expect(calls[1]!.headers.get("user-agent")).toContain("antigravity/ide/");
+    expect(calls[1]!.headers.get("user-agent")).toMatch(/^antigravity\/hub\//);
+    expect(calls[1]!.headers.get("x-client-name")).toBe("antigravity");
+    expect(JSON.parse(calls[1]!.body)).toEqual({
+      metadata: { ideType: 9, platform: 2, pluginType: 2 },
+      mode: 1,
+    });
 
     const modelFetch = vi
       .fn<typeof fetch>()
@@ -441,6 +446,60 @@ describe("the other flows", () => {
     for await (const _ of provider.createStream([{ role: "user", content: "hi" }], [])) void _;
     const sentBody = JSON.parse(String(modelFetch.mock.calls[0]?.[1]?.body));
     expect(sentBody.project).toBe("cca-proj-42");
+  });
+
+  it("antigravity: onboards an account without a project using the default allowed tier", async () => {
+    const { calls, fetchImpl } = scripted({
+      "https://oauth2.googleapis.com/token": [
+        json({
+          access_token: "ya29.tok2",
+          refresh_token: "1//ref2",
+          expires_in: 3600,
+          id_token: jwt({ email: "new@example.com" }),
+        }),
+      ],
+      "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": [
+        json({
+          allowedTiers: [{ id: "standard-tier" }, { id: "free-tier", isDefault: true }],
+        }),
+      ],
+      "https://daily-cloudcode-pa.googleapis.com/v1internal:onboardUser": [
+        json({ done: true, response: { cloudaicompanionProject: { id: "managed-7" } } }),
+      ],
+    });
+    const host = hostWith(fetchImpl, { captureRedirect: vi.fn(async () => "auth-code-2") });
+    const cred = await createAuthFlow("antigravity", host).signIn(
+      new AbortController().signal,
+      vi.fn(),
+    );
+    expect(cred.projectId).toBe("managed-7");
+    const onboardCalls = calls.filter((call) => call.url.endsWith(":onboardUser"));
+    expect(onboardCalls).toHaveLength(1);
+    expect(JSON.parse(onboardCalls[0]!.body)).toEqual({
+      tierId: "free-tier",
+      metadata: { ideType: 9, platform: 2, pluginType: 2 },
+    });
+  });
+
+  it("antigravity: falls back to the reference client's project id when onboarding fails", async () => {
+    const { fetchImpl } = scripted({
+      "https://oauth2.googleapis.com/token": [
+        json({ access_token: "ya29.tok3", refresh_token: "1//ref3", expires_in: 3600 }),
+      ],
+      "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": [json({})],
+      "https://daily-cloudcode-pa.googleapis.com/v1internal:onboardUser": [
+        json({ error: "unsupported tier" }, 400),
+      ],
+      "https://cloudcode-pa.googleapis.com/v1internal:onboardUser": [
+        json({ error: "unsupported tier" }, 400),
+      ],
+    });
+    const host = hostWith(fetchImpl, { captureRedirect: vi.fn(async () => "auth-code-3") });
+    const cred = await createAuthFlow("antigravity", host).signIn(
+      new AbortController().signal,
+      vi.fn(),
+    );
+    expect(cred.projectId).toBe("rising-fact-p41fc");
   });
 });
 

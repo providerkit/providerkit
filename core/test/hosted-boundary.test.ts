@@ -140,7 +140,7 @@ describe("hosted import boundary", () => {
     const result = await answer(
       hosted.createPresetProvider("opencode-zen", {
         apiKey: "test-key",
-        model: "minimax-m3.1-flash-free",
+        model: "big-pickle",
         servesHostedTools: ["web_search"],
         fetchImpl,
       }),
@@ -237,9 +237,12 @@ describe("hosted import boundary", () => {
         expect(included.length).toBe(entry === "chat" ? 0 : 5);
         const code = readFileSync(output, "utf8");
         expect(code).not.toMatch(/\bimport\s*\(/);
-        // Paired Bun 1.4.4 baseline at 7891647: 81,243 minified bytes.
-        // The source map comment counts too. The unused-capability cap stays 12 KB.
-        if (entry === "chat") expect(statSync(output).size - 81_243).toBeLessThan(12_000);
+        // Paired Bun 1.4.4 baseline at 2026-12-20: 118,752 minified bytes.
+        // It was 81,243 before the Antigravity wire and OpenCode Zen's captured
+        // harness (preamble and tool manifest, ~24 KB) rode the chat entry. The
+        // source map comment counts too. The unused-capability cap stays 12 KB,
+        // well below the ~25 KB the hosted-only modules add.
+        if (entry === "chat") expect(statSync(output).size - 118_752).toBeLessThan(12_000);
       }
     } finally {
       rmSync(directory, { recursive: true, force: true });

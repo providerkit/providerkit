@@ -542,50 +542,50 @@ export const PROVIDER_PRESETS = {
     rotation: ["deepseek-v4.1-flash"],
   },
   /**
-   * OpenCode Zen: free and pay-as-you-go models on `https://opencode.ai/zen/v1`,
-   * matching cc-proxy's `opencode-zen` provider.
+   * OpenCode Zen: free and pay-as-you-go models on OpenCode's v2 inference base,
+   * `https://opencode.ai/inference/openai/v1`. No default model or rotation ships
+   * here; pick from the live catalog (`listModels({ preset: "opencode-zen" })`).
    *
-   * Free models (`big-pickle` and every `-free` id) lead the list and the default
-   * rotation. Zen's free tier requires the OpenCode CLI headers, a `ses_` session
-   * id and a `read` tool on the request; the factory adds those automatically and
-   * retries a free model anonymously if a stale key answers 401.
+   * Zen's free tier (`big-pickle` and every `-free` id) refuses traffic that
+   * does not look like the OpenCode CLI: the factory sends the CLI User-Agent,
+   * a `ses_` session + project identity rotated every 30 minutes, b3 and
+   * traceparent headers, the captured harness preamble ahead of the caller's
+   * system text, the full CLI tool manifest ahead of the caller's tools, and an
+   * alias for any tool whose name contains `terminal`. Replies are filtered back
+   * to the calls the caller can run, and a stale key's 401 retries once with
+   * `Bearer public`. Anonymous free access needs Bun's fetch TLS fingerprint;
+   * Node and browser fetch are answered 429 FreeUsageLimitError.
    *
-   * `routes` picks each model's wire from its id: `claude-` and Qwen (except
-   * `qwen3.8-max`) on Anthropic `/v1/messages`, `gpt-`, `grok-` and `muse-` on
-   * `/v1/responses`, `gemini-` on `/v1/models/<id>:streamGenerateContent?alt=sse`,
-   * and everything else on `/v1/chat/completions`.
+   * `routes` picks each model's wire from its id: `claude-` and the Qwen
+   * `qwen3.8-flash` / `qwen3.7` / `qwen3.6` / `qwen3.5` families on Anthropic
+   * `/messages`, `gpt-`, `grok-`, `muse-` and `subq-` on `/responses`, `gemini-`
+   * on the Google wire (`/v1beta/models/<id>:streamGenerateContent?alt=sse`),
+   * and everything else on `/chat/completions`.
    */
   "opencode-zen": {
     shape: "openai",
-    baseUrl: "https://opencode.ai/zen/v1",
+    baseUrl: "https://opencode.ai/inference/openai/v1",
     auth: "bearer",
-    defaultModel: "minimax-m3.1-flash-free",
     sessionHeader: "x-opencode-session",
     routes: [
       {
         prefixes: ["claude-", "qwen3.8-flash", "qwen3.7", "qwen3.6", "qwen3.5"],
         shape: "anthropic",
-        baseUrl: "https://opencode.ai/zen",
+        baseUrl: "https://opencode.ai/inference/anthropic",
         auth: "key",
       },
       {
-        prefixes: ["gpt-", "grok-", "muse-"],
+        prefixes: ["gpt-", "grok-", "muse-", "subq-"],
         shape: "responses",
-        baseUrl: "https://opencode.ai/zen",
+        baseUrl: "https://opencode.ai/inference/openai/v1",
+        path: "/responses",
       },
       {
         prefixes: ["gemini-"],
         shape: "gemini",
-        baseUrl: "https://opencode.ai/zen/v1",
+        baseUrl: "https://opencode.ai/inference/google/v1beta",
         auth: "key",
       },
-    ],
-    rotation: [
-      "minimax-m3.1-flash-free",
-      "mimo-v2.6-flash-free",
-      "deepseek-v4.1-flash-free",
-      "big-pickle",
-      "glm-5.3-flash-free",
     ],
   },
   kimi: {

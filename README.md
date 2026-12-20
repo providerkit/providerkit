@@ -140,11 +140,20 @@ Go also asks each client to send its own user agent, not the runtime's default. 
 
 ### OpenCode Zen and Google Antigravity
 
-`opencode-zen` serves OpenCode Zen's free and paid models on `https://opencode.ai/zen/v1`.
-By default it rotates through the free models first (`minimax-m3.1-flash-free`,
-`mimo-v2.6-flash-free`, `deepseek-v4.1-flash-free`, `big-pickle`, `glm-5.3-flash-free`),
-and routes `claude-`, `gpt-`, `grok-`, `muse-`, `gemini-` and `qwen` models to the endpoint
-each family uses. You can also sign in with `createAuthFlow("opencode-zen", host)` from
+`opencode-zen` serves OpenCode Zen's free and paid models on
+`https://opencode.ai/inference/openai/v1`. It ships no default model or rotation: call
+`listModels({ preset: "opencode-zen" })` and pass a model (or a `models` list) from the live
+catalog. `claude-` and the Qwen `qwen3.8-flash` / `qwen3.7` / `qwen3.6` / `qwen3.5` families go to
+Anthropic `/messages`, `gpt-`, `grok-`, `muse-` and `subq-` to `/responses`, `gemini-` to the
+Google wire, and everything else to chat completions.
+
+Free models (`big-pickle` and every `-free` id) get the OpenCode CLI framing the free tier checks:
+the CLI User-Agent and identity headers (a `ses_` session pair rotated every 30 minutes, b3 and
+traceparent), the captured harness preamble ahead of your system prompt, the full CLI tool
+manifest ahead of your tools, and a reply filter that keeps only calls you can run (manifest
+names are mapped back to yours, and `terminal`-named tools travel as `run_command`). Anonymous
+free calls need Bun's fetch TLS fingerprint: Node's fetch gets `429 FreeUsageLimitError` unless an
+OpenCode key is set. You can also sign in with `createAuthFlow("opencode-zen", host)` from
 `@providerkit/core/auth`.
 
 `antigravity` serves Google Cloud Code Assist over OAuth. Sign in with

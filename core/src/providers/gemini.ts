@@ -22,25 +22,35 @@ import type { HostedToolType } from "../hosted/types.ts";
 import {
   ANTIGRAVITY_DAILY_API,
   ANTIGRAVITY_PROD_API,
+  ANTIGRAVITY_SKIP_SIGNATURE,
+  ANTIGRAVITY_SYSTEM_INSTRUCTION,
+  antigravityHeaders,
   antigravitySessionId,
-  antigravityUserAgent,
+  prepareAntigravitySystemText,
   resolveAntigravityWireModel,
 } from "./antigravity.ts";
 export {
-  ANTIGRAVITY_CLI_USER_AGENT,
-  ANTIGRAVITY_IDE_USER_AGENT,
+  ANTIGRAVITY_USER_AGENT,
+  ANTIGRAVITY_SYSTEM_INSTRUCTION,
+  antigravityHeaders,
   antigravitySessionId,
   antigravityUserAgent,
   resolveAntigravityWireModel,
 } from "./antigravity.ts";
 import { geminiTokenUsage, type GeminiUsageMetadata } from "./gemini-usage.ts";
 import { refuseHostedTools, type HostedCodecs } from "./hosted-codecs.ts";
-import { schemaPrompt, toAntigravityToolSchema, toGeminiToolSchema } from "../schema.ts";
+import {
+  schemaPrompt,
+  toAntigravityResponseSchema,
+  toAntigravityToolSchema,
+  toGeminiToolSchema,
+} from "../schema.ts";
 import { parseToolArgs, settleToolCalls } from "../tool-args.ts";
 import { openSse, apiUrl, withRedactedErrors, type FetchLike } from "../transport.ts";
 import { configuredFallbacks, type ProviderFallbackConfig } from "../fallback.ts";
 import type {
   ChatMessage,
+  ContentPart,
   Effort,
   FinishReason,
   JsonWithTools,
@@ -127,15 +137,67 @@ export interface GeminiConfig extends ProviderFallbackConfig {
 }
 
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
-const REJECTED_CLAUDE_SDK_PARAGRAPH =
-  "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
 
-function cleanAntigravitySystemText(text: string): string {
-  return text
-    .replace(/^x-anthropic-billing-header:[^\n]*\n*/, "")
-    .split("\n\n")
-    .filter((p) => p !== REJECTED_CLAUDE_SDK_PARAGRAPH)
-    .join("\n\n");
+/** Merge header layers case-insensitively: a later layer replaces an earlier one
+ *  with the same name in any case, instead of sending both values. */
+function mergeHeaders(...layers: Record<string, string>[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const names = new Map<string, string>();
+  for (const layer of layers) {
+    for (const [name, value] of Object.entries(layer)) {
+      const lower = name.toLowerCase();
+      const existing = names.get(lower);
+      if (existing !== undefined) delete out[existing];
+      names.set(lower, name);
+      out[name] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Prepend the caller's system prompt to the first user turn as a leading
+ * `<system-instructions>` part. Cloud Code classifies `systemInstruction`
+ * text and answers some of Claude Code's default prompt with an opaque 429
+ * RESOURCE_EXHAUSTED, while the same text is accepted inside `contents`. A
+ * model-first turn or a function-response-first turn gets a new leading user
+ * turn instead, so the system part never shares a turn with tool results.
+ */
+function prependAntigravitySystemPrompt(
+  contents: { role: "user" | "model"; parts: unknown[] }[],
+  systemText: string,
+): void {
+  if (!systemText) return;
+  const part = { text: `<system-instructions>\n${systemText}\n</system-instructions>` };
+  const first = contents[0];
+  const firstPart = first?.parts[0];
+  const firstIsFunctionResponse =
+    typeof firstPart === "object" &&
+    firstPart !== null &&
+    !Array.isArray(firstPart) &&
+    "functionResponse" in firstPart;
+  if (first && first.role === "user" && !firstIsFunctionResponse) {
+    first.parts.unshift(part);
+  } else {
+    contents.unshift({ role: "user", parts: [part] });
+  }
+}
+
+/** The first non-empty user message's text, the conversation's cache key on
+ *  Antigravity when the caller passes no session id. */
+function antigravityConversationSeed(messages: readonly ChatMessage[]): string | undefined {
+  for (const message of messages) {
+    if (message.role !== "user") continue;
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : message.content
+            .filter((part): part is Extract<ContentPart, { type: "text" }> => part.type === "text")
+            .map((part) => part.text)
+            .join("\n");
+    if (text.trim().length > 0) return text;
+  }
+  return undefined;
 }
 
 /**
@@ -210,13 +272,16 @@ function parseArgs(json: string): Record<string, unknown> {
   return parseToolArgs(json);
 }
 
-function functionCallPart(call: ToolCall): unknown {
+function functionCallPart(call: ToolCall, skipSignature = false): unknown {
+  const signature =
+    call.thoughtSignature ?? (skipSignature ? ANTIGRAVITY_SKIP_SIGNATURE : undefined);
   return {
     functionCall: { id: call.id, name: call.name, args: parseArgs(call.arguments) },
     // Replayed verbatim: this is the model's own reasoning token, and without
     // it the next turn starts from a chain of thought that no longer includes
-    // the call it just made.
-    ...(call.thoughtSignature ? { thoughtSignature: call.thoughtSignature } : {}),
+    // the call it just made. Antigravity fills in its placeholder token when a
+    // call has none, because Cloud Code 400s a Gemini 3+ call without one.
+    ...(signature ? { thoughtSignature: signature } : {}),
   };
 }
 
@@ -264,6 +329,12 @@ export function geminiContents(
   messages: readonly ChatMessage[],
   provider?: string,
   replay?: HostedCodecs["gemini"]["replay"],
+  /**
+   * Antigravity signature replay: `"gemini"` stamps the placeholder signature
+   * on every function call that has none; `"other"` (Claude and the rest)
+   * stamps only the first call of each turn. Absent for native Gemini.
+   */
+  signatureMode?: "gemini" | "other",
 ): {
   system?: string;
   contents: GeminiContent[];
@@ -305,7 +376,12 @@ export function geminiContents(
         }
         const parts: unknown[] = [];
         if (message.content) parts.push({ text: message.content });
-        for (const call of message.toolCalls ?? []) parts.push(functionCallPart(call));
+        for (const [index, call] of (message.toolCalls ?? []).entries()) {
+          const skipSignature =
+            signatureMode === "gemini" ||
+            (signatureMode === "other" && index === 0 && !call.thoughtSignature);
+          parts.push(functionCallPart(call, skipSignature));
+        }
         // An assistant turn with neither text nor calls has no representation
         // here, and an empty `parts` is a 400.
         if (parts.length > 0) contents.push({ role: "model", parts });
@@ -338,14 +414,95 @@ export function geminiContents(
 
 /**
  * `auto` and an absent choice are Gemini's own default, so the field is omitted
- * rather than sent as AUTO. `required` and a pinned tool are both mode ANY:
- * the pin is the allow-list, not the mode.
+ * rather than sent as AUTO, except on Antigravity where Cloud Code's advisory
+ * clients spell AUTO out. `required` and a pinned tool are both mode ANY:
+ * the pin is the allow-list, not the mode, and Cloud Code 400s a pin that names
+ * a function it was never given (the reference client drops it instead).
  */
-function toToolConfig(choice: ToolChoice | undefined): unknown {
-  if (choice === undefined || choice === "auto") return undefined;
+function toToolConfig(
+  choice: ToolChoice | undefined,
+  tools: readonly ToolDefinition[],
+  isAntigravity: boolean,
+): unknown {
+  if (choice === undefined) return undefined;
+  if (choice === "auto") {
+    return isAntigravity ? { functionCallingConfig: { mode: "AUTO" } } : undefined;
+  }
   if (choice === "none") return { functionCallingConfig: { mode: "NONE" } };
   if (choice === "required") return { functionCallingConfig: { mode: "ANY" } };
+  if (isAntigravity && !tools.some((tool) => tool.name === choice.name)) return undefined;
   return { functionCallingConfig: { mode: "ANY", allowedFunctionNames: [choice.name] } };
+}
+
+/**
+ * Gemini takes at most five stop sequences. Empty strings and repeats are
+ * dropped before the cap, as the reference client does, so one bad entry does
+ * not cost a valid one its place.
+ */
+function normalizeStopSequences(sequences: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const sequence of sequences) {
+    if (sequence.length === 0 || out.includes(sequence)) continue;
+    out.push(sequence);
+    if (out.length === 5) break;
+  }
+  return out;
+}
+
+const ANTIGRAVITY_MAX_OUTPUT_TOKENS = 65_536;
+const ANTIGRAVITY_DEFAULT_THINKING_BUDGET = 16_000;
+const ANTIGRAVITY_MAX_THINKING_BUDGET = 128_000;
+const ANTIGRAVITY_SMALL_THINKING_BUDGET = 32;
+
+/** The version digits after `gemini-`, such as `4` or `2.5`. */
+function geminiVersion(model: string): string | undefined {
+  return /gemini-(\d+(?:\.\d+)?)/i.exec(model)?.[1];
+}
+
+/** Whether Antigravity enables thinking for this model: Gemini 3+, or any id
+ *  that says "thinking". Claude models and the rest take none in this wire. */
+function isAntigravityThinkingModel(wireModel: string): boolean {
+  const lower = wireModel.toLowerCase();
+  if (!lower.includes("gemini")) return false;
+  if (lower.includes("thinking")) return true;
+  const major = /gemini-(\d+)/.exec(lower)?.[1];
+  return major !== undefined && Number.parseInt(major, 10) >= 3;
+}
+
+/** Gemini 2.5 takes at most 24,576 thinking tokens; newer models 128,000. */
+function clampAntigravityThinkingBudget(wireModel: string, requested: number): number {
+  const limit = geminiVersion(wireModel) === "2.5" ? 24_576 : ANTIGRAVITY_MAX_THINKING_BUDGET;
+  return Math.min(requested, limit);
+}
+
+/**
+ * Antigravity's Gemini generation config, from the reference client: Cloud Code
+ * caps maxOutputTokens at 65,536 and expects an explicit thinking budget on
+ * thinking models. A tiny maxTokens gets a 32-token budget so thinking cannot
+ * spend the whole allowance and leave no answer; a maxTokens at or below the
+ * budget is raised past it, as the API requires.
+ */
+function antigravityGeminiGeneration(
+  wireModel: string,
+  maxTokens: number | undefined,
+): { maxOutputTokens?: number; thinkingConfig?: GeminiThinkingConfig } {
+  let max =
+    maxTokens === undefined ? undefined : Math.min(maxTokens, ANTIGRAVITY_MAX_OUTPUT_TOKENS);
+  let thinkingConfig: GeminiThinkingConfig | undefined;
+  if (isAntigravityThinkingModel(wireModel)) {
+    const budget =
+      max !== undefined && max <= 1024
+        ? ANTIGRAVITY_SMALL_THINKING_BUDGET
+        : clampAntigravityThinkingBudget(wireModel, ANTIGRAVITY_DEFAULT_THINKING_BUDGET);
+    thinkingConfig = { includeThoughts: max === undefined || max > 256, thinkingBudget: budget };
+    if (max !== undefined && max <= budget) {
+      max = Math.min(budget + Math.max(max, 8192), ANTIGRAVITY_MAX_OUTPUT_TOKENS);
+    }
+  }
+  return {
+    ...(max !== undefined ? { maxOutputTokens: max } : {}),
+    ...(thinkingConfig ? { thinkingConfig } : {}),
+  };
 }
 
 /**
@@ -503,19 +660,23 @@ export function geminiProvider(config: GeminiConfig, codecs?: HostedCodecs): Pro
       if (!codecs) refuseHostedTools(id, opts, messages);
       const effort = opts.effort ?? config.effort;
       const maxTokens = opts.maxTokens ?? config.maxTokens;
+      // A model id copied out of Gemini's docs is often already `models/…`, and
+      // the doubled segment 404s as "model not found" — a confusing way to
+      // learn about a prefix.
+      const model = (opts.model ?? config.model).replace(/^models\//, "");
+      const wireModel = isAntigravity ? resolveAntigravityWireModel(model) : model;
       // Repaired first: a result with no call, or a call with no result, is a
       // 400 that loses the turn. See repairHistory.
       const { system, contents } = geminiContents(
         repairHistory(messages).messages,
         id,
         codecs?.gemini.replay,
+        isAntigravity
+          ? wireModel.toLowerCase().includes("gemini")
+            ? "gemini"
+            : "other"
+          : undefined,
       );
-
-      // A model id copied out of Gemini's docs is often already `models/…`, and
-      // the doubled segment 404s as "model not found" — a confusing way to
-      // learn about a prefix.
-      const model = (opts.model ?? config.model).replace(/^models\//, "");
-      const wireModel = isAntigravity ? resolveAntigravityWireModel(model) : model;
       const isGemini3 = /gemini-3/i.test(model);
       // Not `!isGemini3`: `gemini-flash-latest` and models newer than 3 are not
       // Gemini 3 either, and they must get a level.
@@ -538,7 +699,20 @@ export function geminiProvider(config: GeminiConfig, codecs?: HostedCodecs): Pro
         if (opts.temperature !== undefined) generationConfig.temperature = opts.temperature;
         if (opts.topP !== undefined) generationConfig.topP = opts.topP;
       }
-      if (opts.stopSequences?.length) generationConfig.stopSequences = opts.stopSequences;
+      const stopSequences = opts.stopSequences ? normalizeStopSequences(opts.stopSequences) : [];
+      if (stopSequences.length > 0) generationConfig.stopSequences = stopSequences;
+      if (isAntigravity && wireModel.toLowerCase().includes("gemini")) {
+        // Cloud Code takes its own Gemini generation limits: a 65,536 max output
+        // cap and an explicit thinking budget on thinking models, which here
+        // comes from maxTokens (the seam has no separate budget knob; the wire
+        // model id already names the effort).
+        const antigravity = antigravityGeminiGeneration(wireModel, maxTokens);
+        if (antigravity.maxOutputTokens !== undefined) {
+          generationConfig.maxOutputTokens = antigravity.maxOutputTokens;
+        }
+        if (antigravity.thinkingConfig)
+          generationConfig.thinkingConfig = antigravity.thinkingConfig;
+      }
       // No effort means the model's own dynamic thinking. Sending MINIMAL / 0 here
       // would switch that off for a caller who never asked, which is the whole
       // reason the seam treats an absent effort as "never sent".
@@ -568,15 +742,31 @@ export function geminiProvider(config: GeminiConfig, codecs?: HostedCodecs): Pro
       // schema travels beside tools there. Gemini 3 serves both, and there the
       // setting is the caller's measured preference. A built-in tool is a tool
       // here too: the prompt is the one route that works beside it everywhere.
+      // Antigravity's Cloud Code backend has not been shown to accept a response
+      // schema beside tools either, so the prompt carries it there as well.
       const promptCarried =
         (tools.length > 0 || (hosted?.tools.length ?? 0) > 0) &&
-        ((opts.jsonWithTools ?? config.jsonWithTools) === "prompt" || !isGemini3);
-      if (opts.json && !promptCarried) {
+        ((opts.jsonWithTools ?? config.jsonWithTools) === "prompt" || !isGemini3 || isAntigravity);
+      // Cloud Code rejects `responseJsonSchema` and takes only the older
+      // `responseSchema` subset; a schema outside that subset rides in the
+      // prompt, so a reply still asks for the right shape instead of 400ing.
+      const antigravitySchema =
+        isAntigravity && opts.json && !promptCarried
+          ? toAntigravityResponseSchema(opts.json.schema)
+          : undefined;
+      const schemaInPrompt =
+        opts.json !== undefined &&
+        (promptCarried || (isAntigravity && antigravitySchema === undefined));
+      if (opts.json && !schemaInPrompt) {
         generationConfig.responseMimeType = "application/json";
-        // `responseJsonSchema` takes JSON Schema as written; `responseSchema`
-        // is Gemini's own trimmed dialect and rejects most of what a real
-        // schema carries.
-        generationConfig.responseJsonSchema = toGeminiToolSchema(opts.json.schema);
+        if (isAntigravity) {
+          generationConfig.responseSchema = antigravitySchema;
+        } else {
+          // `responseJsonSchema` takes JSON Schema as written; `responseSchema`
+          // is Gemini's own trimmed dialect and rejects most of what a real
+          // schema carries.
+          generationConfig.responseJsonSchema = toGeminiToolSchema(opts.json.schema);
+        }
       } else if (!opts.json && config.jsonMode) {
         if (tools.length || hosted?.tools.length) {
           throw new ProviderError(
@@ -600,12 +790,28 @@ export function geminiProvider(config: GeminiConfig, codecs?: HostedCodecs): Pro
       // The prompt-carried schema rides as a second part, after the caller's
       // own text: this shape's cache is a prefix too, so a per-call schema in
       // front of the conversation would cold-start it on every change.
-      const cleanedSystem = system && isAntigravity ? cleanAntigravitySystemText(system) : system;
-      const systemParts = [
-        ...(cleanedSystem ? [{ text: cleanedSystem }] : []),
-        ...(opts.json && promptCarried ? [{ text: schemaPrompt(opts.json.schema) }] : []),
-      ];
-      if (systemParts.length > 0) request.systemInstruction = { parts: systemParts };
+      const schemaText = opts.json && schemaInPrompt ? schemaPrompt(opts.json.schema) : undefined;
+      if (isAntigravity) {
+        // Cloud Code classifies systemInstruction text: only the Antigravity
+        // identity sentence stays there, and the caller's prompt (billing
+        // header stripped, client names neutralized) moves into the first
+        // user turn.
+        const callerSystem = system ? prepareAntigravitySystemText(system) : "";
+        prependAntigravitySystemPrompt(
+          contents,
+          [callerSystem, schemaText].filter(Boolean).join("\n\n"),
+        );
+        request.systemInstruction = {
+          role: "user",
+          parts: [{ text: ANTIGRAVITY_SYSTEM_INSTRUCTION }],
+        };
+      } else {
+        const systemParts = [
+          ...(system ? [{ text: system }] : []),
+          ...(schemaText ? [{ text: schemaText }] : []),
+        ];
+        if (systemParts.length > 0) request.systemInstruction = { parts: systemParts };
+      }
       // Gemini has no switch for one call per turn. Sending the request anyway
       // would hand back the parallel calls the caller ruled out.
       if (tools.length > 0 && opts.parallelToolCalls === false) {
@@ -650,7 +856,7 @@ export function geminiProvider(config: GeminiConfig, codecs?: HostedCodecs): Pro
                 functionCallingConfig: { mode: "VALIDATED" },
                 includeServerSideToolInvocations: true,
               }
-            : toToolConfig(opts.toolChoice);
+            : toToolConfig(opts.toolChoice, tools, isAntigravity);
         if (toolConfig) request.toolConfig = toolConfig;
       }
 
@@ -659,8 +865,19 @@ export function geminiProvider(config: GeminiConfig, codecs?: HostedCodecs): Pro
       delete rawHeaders["x-antigravity-project"];
 
       let wireBody: Record<string, unknown> = request;
+      let antigravitySession: string | undefined;
       if (isAntigravity) {
-        request.sessionId = await antigravitySessionId(opts.sessionId ?? instanceSessionId);
+        // The client's session id when it sends one; otherwise a stable digest
+        // of the project and the first user message, so cache affinity survives
+        // clients that send no session and processes that restart.
+        const conversation = antigravityConversationSeed(messages);
+        const seed =
+          opts.sessionId ||
+          (conversation
+            ? `${config.projectId ?? headerProjectId ?? ""}\0${conversation}`
+            : instanceSessionId);
+        antigravitySession = await antigravitySessionId(seed);
+        request.sessionId = antigravitySession;
         if (wireModel.includes("claude") && !request.toolConfig) {
           request.toolConfig = { functionCallingConfig: { mode: "VALIDATED" } };
         }
@@ -683,17 +900,12 @@ export function geminiProvider(config: GeminiConfig, codecs?: HostedCodecs): Pro
           ? { authorization: `Bearer ${config.apiKey}` }
           : { "x-goog-api-key": config.apiKey }
         : {};
-      const antigravityUa: Record<string, string> = isAntigravity
-        ? { "user-agent": antigravityUserAgent(model) }
-        : {};
-      const headers: Record<string, string> = {
-        ...antigravityUa,
-        ...authHeader,
-        ...rawHeaders,
-        ...(config.sessionHeader
-          ? { [config.sessionHeader]: opts.sessionId ?? instanceSessionId }
-          : {}),
-      };
+      const headers = mergeHeaders(
+        isAntigravity ? antigravityHeaders(antigravitySession) : {},
+        authHeader,
+        rawHeaders,
+        config.sessionHeader ? { [config.sessionHeader]: opts.sessionId ?? instanceSessionId } : {},
+      );
 
       const bases =
         isAntigravity && baseUrl.replace(/\/+$/, "") === ANTIGRAVITY_DAILY_API

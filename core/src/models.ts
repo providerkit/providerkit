@@ -15,6 +15,7 @@ import type { Effort } from "./types.ts";
 import { listAntigravityModels } from "./auth/antigravity-models.ts";
 import { listChatGPTModels } from "./auth/chatgpt-models.ts";
 import { asRecord, authFetch, num, str, webUrl } from "./auth/oauth.ts";
+import { OPENCODE_CLI_USER_AGENT } from "./providers/opencode-zen.ts";
 
 /** One live model entry returned by a provider's catalog endpoint. */
 export interface ListedModel {
@@ -126,6 +127,12 @@ export async function listModels(config: ListModelsConfig): Promise<ListedModel[
     timeoutMs,
     ...(config.fetchImpl ? { fetchImpl: config.fetchImpl } : {}),
   };
+  // Zen's catalog reads the OpenCode CLI identity, like its chat traffic.
+  const presetHeaders =
+    config.preset === "opencode-zen"
+      ? { "user-agent": OPENCODE_CLI_USER_AGENT, ...preset?.headers }
+      : preset?.headers;
+  const headers = { ...presetHeaders, ...config.headers };
 
   if (shape === "anthropic") {
     return listAnthropicModels({
@@ -133,7 +140,7 @@ export async function listModels(config: ListModelsConfig): Promise<ListedModel[
       baseUrl,
       auth,
       apiKey: config.apiKey,
-      headers: { ...preset?.headers, ...config.headers },
+      headers,
       signal: config.signal,
       fetchOpts,
     });
@@ -145,7 +152,7 @@ export async function listModels(config: ListModelsConfig): Promise<ListedModel[
       baseUrl,
       auth,
       apiKey: config.apiKey,
-      headers: { ...preset?.headers, ...config.headers },
+      headers,
       modality,
       signal: config.signal,
       fetchOpts,
@@ -158,7 +165,7 @@ export async function listModels(config: ListModelsConfig): Promise<ListedModel[
     preset,
     baseUrl,
     apiKey: config.apiKey,
-    headers: { ...preset?.headers, ...config.headers },
+    headers,
     modality,
     signal: config.signal,
     fetchOpts,
@@ -332,7 +339,12 @@ async function listOpenAIModels(
     const entry = asRecord(raw);
     if (str(entry.id)?.trim()) raws.push(entry);
   }
-  const kept = ctx.presetId === "github-copilot" ? filterCopilotEntries(raws) : raws;
+  const kept =
+    ctx.presetId === "github-copilot"
+      ? filterCopilotEntries(raws)
+      : ctx.presetId === "opencode-zen"
+        ? raws.filter(isZenChatEntry)
+        : raws;
   const seenIds = new Set<string>();
   const out: ListedModel[] = [];
   for (const entry of kept) {
@@ -369,6 +381,26 @@ function matchesModality(id: string, modality: ModelModality): boolean {
 }
 
 /**
+ * Zen's `/models` catalog carries every modality. Its `type` and
+ * `recommended_api` metadata name the entries this package can chat with;
+ * decision, image, speech, embedding and video models are not.
+ */
+const ZEN_CHAT_APIS = new Set([
+  "chat-completions",
+  "responses",
+  "messages",
+  "generate-content",
+  "interactions",
+]);
+
+function isZenChatEntry(entry: Record<string, unknown>): boolean {
+  const type = str(entry.type)?.trim();
+  if (type && type !== "chat") return false;
+  const api = str(entry.recommended_api)?.trim();
+  return !api || ZEN_CHAT_APIS.has(api);
+}
+
+/**
  * Which Copilot `/models` entries the account can actually run: drop models without
  * tool calls, prefer picker-enabled non-disabled ones, falling back to policy-enabled
  * when no picker flag is set.
@@ -400,7 +432,8 @@ function parseContextLength(entry: Record<string, unknown>): number | undefined 
     const value = num(entry[key]);
     if (value !== undefined && value >= 1_000) return value;
   }
-  return undefined;
+  const limit = num(asRecord(entry.limit).context);
+  return limit !== undefined && limit >= 1_000 ? limit : undefined;
 }
 
 function parseCreated(entry: Record<string, unknown>): number | undefined {

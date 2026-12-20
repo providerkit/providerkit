@@ -81,8 +81,9 @@ export {
 export {
   createGeminiProvider,
   toGeminiContents,
-  ANTIGRAVITY_CLI_USER_AGENT,
-  ANTIGRAVITY_IDE_USER_AGENT,
+  ANTIGRAVITY_USER_AGENT,
+  ANTIGRAVITY_SYSTEM_INSTRUCTION,
+  antigravityHeaders,
   antigravityUserAgent,
   antigravitySessionId,
   resolveAntigravityWireModel,
