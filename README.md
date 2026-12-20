@@ -304,7 +304,10 @@ const { bytes, mimeType } = await speech.synthesize({ text: "Click Settings." })
 ```
 
 `google`, `openai` and `openrouter` can speak, and `openai` reaches any server that copies
-its route through `baseUrl`. A paid call is sent once and never replayed by the package.
+its route through `baseUrl`. Deepgram and ElevenLabs have their own constructors
+(`createDeepgramSpeechProvider`, `createElevenLabsSpeechProvider`), and `listDeepgramVoices`
+and `listElevenLabsVoices` read their voices live. A paid call is sent once and never replayed
+by the package.
 
 ### Transcription
 

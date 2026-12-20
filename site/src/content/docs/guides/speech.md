@@ -1,6 +1,6 @@
 ---
 title: Speech
-description: Turn text into one audio clip with Google Gemini, OpenAI, OpenRouter or any server that copies OpenAI's speech route. One request per call, and the audio is named by its own bytes.
+description: Turn text into one audio clip with Google Gemini, OpenAI, OpenRouter, Deepgram, ElevenLabs or any server that copies OpenAI's speech route. One request per call, and the audio is named by its own bytes.
 ---
 
 Speech turns a short text into one audio file. It is a separate client from the chat
@@ -46,9 +46,10 @@ that offers exactly those. Read on 2026-11-02.
 | `openai`     | `openai` | `gpt-4o-mini-tts`      | `alloy` (13 voices) | 4,096                                               | wav, mp3, opus, aac, flac, pcm       |
 | `openrouter` | `openai` | none: name a model     | none: name a voice  | 4,096 (the package default; the vendor states none) | mp3 or pcm, and some models only one |
 
-Only the `gemini` wire checks the format before the request (wav and pcm). The `openai` wire
-sends the `format` you ask for and lets the vendor answer, so a format a model does not make
-comes back as a 400 from the vendor.
+Among the presets, only the `gemini` wire checks the format before the request (wav and pcm).
+The `openai` wire sends the `format` you ask for and lets the vendor answer, so a format a
+model does not make comes back as a 400 from the vendor. Deepgram and ElevenLabs are not
+presets; they have their own constructors, described below.
 
 The plan sign-ins (`chatgpt`, `claude`, `antigravity` and the rest) have no speech row.
 No speech endpoint is known to accept a plan token.
@@ -157,11 +158,11 @@ WAV, FLAC, Ogg Opus, mp3 or ADTS AAC. Ask for WAV and receive mp3, and you get
 
 ## Limits
 
-| Option          | Default | What happens past it                                     |
-| --------------- | ------- | -------------------------------------------------------- |
-| `maxInputChars` | 4,096   | Refused before any request. Never cut                    |
-| `maxAudioBytes` | 32 MiB  | `invalid`, code `response_too_large`. Never read past it |
-| `timeoutMs`     | 120,000 | `timeout`, one deadline for the headers and the body     |
+| Option          | Default                 | What happens past it                                     |
+| --------------- | ----------------------- | -------------------------------------------------------- |
+| `maxInputChars` | 4,096 (Deepgram: 2,000) | Refused before any request. Never cut                    |
+| `maxAudioBytes` | 32 MiB                  | `invalid`, code `response_too_large`. Never read past it |
+| `timeoutMs`     | 120,000                 | `timeout`, one deadline for the headers and the body     |
 
 Each must be a positive integer, or the provider is not built. The reply is read with a
 cap, a redirect fails the call instead of following (the key travels in a header), and an
@@ -196,6 +197,9 @@ the only record of the charge. On the OpenAI route a reply cut off for being too
 error, because its usage was never read. On Gemini, audio over `maxAudioBytes` inside a reply
 that arrived whole is a `SpeechError` that keeps the usage; only a reply the transport cap
 cut off carries none.
+
+On Deepgram, a request over 2,000 characters is refused before it is sent, and a 413 past a
+raised `maxInputChars` is also named `text_too_long`.
 
 ## Gemini
 
@@ -243,6 +247,52 @@ throttle or too many calls at once is `rate`. Like the other wires, the error ne
 vendor's words, the URL's path or the request. Read from the documentation on 2026-11-05; no
 live call has been made with a real key.
 
+## Deepgram
+
+Deepgram is not a chat preset either, so it has its own constructor:
+
+```ts
+import { createDeepgramSpeechProvider, listDeepgramVoices } from "@providerkit/core/speech";
+
+const voices = await listDeepgramVoices({ apiKey });
+const speech = createDeepgramSpeechProvider({ apiKey, model: voices[0].id });
+const { bytes } = await speech.synthesize({ text: "Click Settings." });
+```
+
+Deepgram names its voices as model ids (`aura-2-thalia-en`), and the package ships none of
+them. `listDeepgramVoices` reads the live catalog from `GET /v1/models` (the `tts` half only),
+with each voice's model family, languages, accent, tags, use cases and, when there is one,
+`sampleUrl`: a short sample you can put straight into `<audio src>` (only `https:` URLs up to
+2,048 characters with no user name or password are kept). `model` is required and has no
+default; a call can name another voice with `voice`, which becomes the `model` query value
+Deepgram receives.
+
+It sends `POST /v1/speak` with the key as `Authorization: Token` and `{ text }` as the body.
+The encoding settings are always sent, because Deepgram's own default when they are absent is
+mp3 (checked live on 2026-12-20), not the WAV this package promises:
+
+| Format | `encoding` | `container` | `sample_rate` |
+| ------ | ---------- | ----------- | ------------- |
+| `wav`  | `linear16` | `wav`       | `24000`       |
+| `pcm`  | `linear16` | `none`      | `24000`       |
+| `mp3`  | `mp3`      | -           | -             |
+| `opus` | `opus`     | `ogg`       | -             |
+| `aac`  | `aac`      | -           | -             |
+| `flac` | `flac`     | -           | -             |
+
+Deepgram's WAV replies carry a placeholder length in the RIFF header, not the file's size, so
+`readWav` refuses its numbers (checked live on 2026-12-20): `format` is `wav`, and
+`sampleRate`, `channels` and `durationMs` stay absent. Ask for `pcm` when you need the rate
+and duration measured, or decode the WAV yourself.
+
+Deepgram accepts up to 2,000 characters per request and answers HTTP 413 past it, so
+`maxInputChars` defaults to 2,000 here. A voice the project cannot use answers 403 and is
+classified as `model`: the fix is another voice. Deepgram bills per character and states no
+usage, so `characters` is the number to bill by and `usage` stays empty. The live catalog on
+2026-12-20 held 104 voices in English, Spanish, German, Dutch, French, Italian and Japanese;
+it had no Portuguese voice. Read from Deepgram's reference and checked with real requests
+that day.
+
 ## Check the wire with a real key
 
 `core/scripts/probe-speech.ts` sends a few short, paid requests and prints what came back,
@@ -261,7 +311,8 @@ only `PROBE_SPEECH_API_KEY`, so a vendor key is never sent to a host you typed.
 ## Not in this release
 
 - No `Registry.speech`. A registry connection does not serve speech yet.
-- No `language`, `instructions`, `speed`, streaming or `check()`. Both wires detect the
-  language from the text, and a field that is accepted and ignored is worse than a missing one.
+- No `language`, `instructions`, `speed`, streaming or `check()`. The Gemini and OpenAI wires
+  detect the language from the text, and a field that is accepted and ignored is worse than a
+  missing one.
 - No xAI, Mistral, Azure or Groq rows. Each needs its own wire, or a direct
   read of its documentation first.

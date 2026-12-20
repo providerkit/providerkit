@@ -36,7 +36,9 @@ export interface SpeechProviderConfig extends SpeechLimits, Attribution {
 
 /**
  * Build a speech provider for a preset that can speak. A preset without a
- * `speech` row throws, naming the ones that do (`SPEECH_PRESET_IDS`).
+ * `speech` row throws, naming the ones that do (`SPEECH_PRESET_IDS`). Deepgram and
+ * ElevenLabs are not chat presets: `createDeepgramSpeechProvider` and
+ * `createElevenLabsSpeechProvider` build them.
  *
  * ```ts
  * const speech = createSpeechProvider("google", { apiKey });
@@ -51,7 +53,7 @@ export function createSpeechProvider(
   const spec = preset.speech;
   if (!spec) {
     throw new Error(
-      `[providerkit] Preset "${id}" has no speech endpoint. Presets that do: ${SPEECH_PRESET_IDS.join(", ")}.`,
+      `[providerkit] Preset "${id}" has no speech endpoint. Presets that do: ${SPEECH_PRESET_IDS.join(", ")}. Deepgram and ElevenLabs have their own: createDeepgramSpeechProvider, createElevenLabsSpeechProvider.`,
     );
   }
   // A default is a fact about the host that documented it.

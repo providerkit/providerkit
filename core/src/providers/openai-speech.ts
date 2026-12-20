@@ -3,16 +3,12 @@
 // a proxy). One request per call; speech-core.ts says why.
 import { attributionHeaders, type Attribution } from "../attribution.ts";
 import {
-  asRecord,
   describeAudio,
-  inBandFailure,
+  notAudio,
   prepareSpeech,
   resolveLimits,
-  sniffFormat,
   SPEECH_FORMATS,
   synthesizeOnce,
-  unusable,
-  type SpeechError,
   type SpeechFormat,
   type SpeechLimits,
   type SpeechProvider,
@@ -37,44 +33,6 @@ export interface OpenAISpeechConfig extends SpeechLimits, Attribution {
   headers?: Record<string, string>;
   /** Swapped in tests, or to route through a proxy. Defaults to global fetch. */
   fetchImpl?: FetchLike;
-}
-
-// A JSON or text body is an error that arrived with a 200, not audio.
-const TEXT_TYPE = /^(application\/(?:[\w.+-]*\+)?json|text\/)/;
-
-/** First byte that is not blank or a control character is "{". */
-const startsLikeJson = (bytes: Uint8Array) => bytes.subarray(0, 16).find((b) => b > 0x20) === 0x7b;
-
-/**
- * A 200 reply that is not audio: a JSON error, or JSON or text where audio belongs.
- * Audio is named by its bytes first, so a server that sends audio under a wrong
- * content type still gets through. `undefined` means the bytes may be audio.
- */
-function notAudio(
-  provider: string,
-  bytes: Uint8Array,
-  contentType: string,
-): SpeechError | undefined {
-  if (bytes.byteLength === 0 || sniffFormat(bytes)) return undefined;
-  const textual = TEXT_TYPE.test(contentType);
-  const body = textual || startsLikeJson(bytes) ? parseObject(bytes) : undefined;
-  if (body) {
-    return body.error !== undefined || body.errors !== undefined
-      ? inBandFailure(provider, body)
-      : unusable(provider, "unknown", "bad_audio", "the reply is JSON and holds no audio");
-  }
-  return textual
-    ? unusable(provider, "unknown", "bad_audio", "the reply is text, not audio")
-    : undefined;
-}
-
-/** Only the head is read: an error object sits at the start of a body. */
-function parseObject(bytes: Uint8Array): Record<string, unknown> | undefined {
-  try {
-    return asRecord(JSON.parse(new TextDecoder().decode(bytes.subarray(0, 64 * 1024))));
-  } catch {
-    return undefined;
-  }
 }
 
 export function createOpenAISpeechProvider(config: OpenAISpeechConfig): SpeechProvider {

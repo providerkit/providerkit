@@ -155,38 +155,38 @@ TypeScript 7 does not ship. Move it when both do.
 
 **Built and tested** (1,644 tests; typecheck, lint, build, and the MV3 guard all clean):
 
-| Module                         | What it holds                                                                        |
-| ------------------------------ | ------------------------------------------------------------------------------------ |
-| `types.ts`                     | the seam — messages, tools, chunks, usage, `stripReasoning`                          |
-| `turn.ts`                      | `collectTurn`: a stream into the message to append; `drainStream` on it              |
-| `hosted.ts`                    | tools the vendor runs: neutral types, the refusal check, citations, replay fit       |
-| `errors.ts`                    | **the merged classifier** — 13 kinds named by what fixes them                        |
-| `retry.ts`                     | full-jitter backoff, Retry-After, stream retry, backup-model walker                  |
-| `watchdog.ts`                  | 60s idle on bytes, 300s progress on chunks; `withWatchdog`                           |
-| `gate.ts`                      | at most N calls at once per connection, first in first out; `withGate`               |
-| `usage.ts`                     | cost arithmetic (rates stay with the caller)                                         |
-| `transport.ts`                 | fetch + the error envelope, `parseSseStream`, and the no-replay rule for paid calls  |
-| `tool-args.ts`                 | truncation salvage + double-escape healing                                           |
-| `tool-markup.ts`               | tool calls a model wrote into its text, stripped as the stream arrives               |
-| `tools.ts`                     | validated, cancellable, time-bounded tool calls + registry                           |
-| `schema.ts`                    | clamp overflow to advertised bounds                                                  |
-| `context.ts`                   | `needsCompaction`, `pickCut`, `applyCompaction`, and `repairHistory`                 |
-| `providers/anthropic.ts`       | Anthropic shape                                                                      |
-| `providers/openai.ts`          | OpenAI shape (serves OpenRouter, DeepSeek, GLM, Kimi, Groq, …)                       |
-| `providers/responses.ts`       | OpenAI Responses shape, incl. the ChatGPT subscription backend                       |
-| `providers/gemini.ts`          | Gemini REST/SSE — no SDK, thought signatures, thoughts billed as output              |
-| `key-pool.ts`                  | rotating keys — free round-robin then paid, `withKeyPool` decorator                  |
-| `registry.ts`                  | providers and keys set up once; `get(ref)` builds gated, watched chains              |
-| `rate-limit.ts`                | which subscription window bound (5h / weekly / monthly) and when it resets           |
-| `zod.ts`                       | `@providerkit/core/zod` — optional peer, typed tools                                 |
-| `decisions.ts`                 | `@providerkit/core/decisions`: typed questions, five hosts and live model discovery  |
-| `speech.ts`                    | `@providerkit/core/speech`: text to one audio clip, on its own entry point           |
-| `speech-core.ts`               | the speech types, `SpeechError`, and the byte checks (`readWav`)                     |
-| `providers/*-speech.ts`        | the OpenAI-shaped and Gemini speech wires, and `createSpeechProvider`                |
-| `transcription.ts`             | `@providerkit/core/transcription`: one recording to its text, on its own entry point |
-| `transcription-core.ts`        | the transcription types, `TranscriptionError`, the pre-request checks, audio codes   |
-| `providers/*-transcription.ts` | the Deepgram and OpenAI-shaped wires, and `createTranscriptionProvider`              |
-| `auth/`                        | `@providerkit/core/auth` — sign-in flows and `tokenSource`, fetch only               |
+| Module                         | What it holds                                                                               |
+| ------------------------------ | ------------------------------------------------------------------------------------------- |
+| `types.ts`                     | the seam — messages, tools, chunks, usage, `stripReasoning`                                 |
+| `turn.ts`                      | `collectTurn`: a stream into the message to append; `drainStream` on it                     |
+| `hosted.ts`                    | tools the vendor runs: neutral types, the refusal check, citations, replay fit              |
+| `errors.ts`                    | **the merged classifier** — 13 kinds named by what fixes them                               |
+| `retry.ts`                     | full-jitter backoff, Retry-After, stream retry, backup-model walker                         |
+| `watchdog.ts`                  | 60s idle on bytes, 300s progress on chunks; `withWatchdog`                                  |
+| `gate.ts`                      | at most N calls at once per connection, first in first out; `withGate`                      |
+| `usage.ts`                     | cost arithmetic (rates stay with the caller)                                                |
+| `transport.ts`                 | fetch + the error envelope, `parseSseStream`, and the no-replay rule for paid calls         |
+| `tool-args.ts`                 | truncation salvage + double-escape healing                                                  |
+| `tool-markup.ts`               | tool calls a model wrote into its text, stripped as the stream arrives                      |
+| `tools.ts`                     | validated, cancellable, time-bounded tool calls + registry                                  |
+| `schema.ts`                    | clamp overflow to advertised bounds                                                         |
+| `context.ts`                   | `needsCompaction`, `pickCut`, `applyCompaction`, and `repairHistory`                        |
+| `providers/anthropic.ts`       | Anthropic shape                                                                             |
+| `providers/openai.ts`          | OpenAI shape (serves OpenRouter, DeepSeek, GLM, Kimi, Groq, …)                              |
+| `providers/responses.ts`       | OpenAI Responses shape, incl. the ChatGPT subscription backend                              |
+| `providers/gemini.ts`          | Gemini REST/SSE — no SDK, thought signatures, thoughts billed as output                     |
+| `key-pool.ts`                  | rotating keys — free round-robin then paid, `withKeyPool` decorator                         |
+| `registry.ts`                  | providers and keys set up once; `get(ref)` builds gated, watched chains                     |
+| `rate-limit.ts`                | which subscription window bound (5h / weekly / monthly) and when it resets                  |
+| `zod.ts`                       | `@providerkit/core/zod` — optional peer, typed tools                                        |
+| `decisions.ts`                 | `@providerkit/core/decisions`: typed questions, five hosts and live model discovery         |
+| `speech.ts`                    | `@providerkit/core/speech`: text to one audio clip, on its own entry point                  |
+| `speech-core.ts`               | the speech types, `SpeechError`, and the byte checks (`readWav`)                            |
+| `providers/*-speech.ts`        | the OpenAI-shaped, Gemini, ElevenLabs and Deepgram speech wires, and `createSpeechProvider` |
+| `transcription.ts`             | `@providerkit/core/transcription`: one recording to its text, on its own entry point        |
+| `transcription-core.ts`        | the transcription types, `TranscriptionError`, the pre-request checks, audio codes          |
+| `providers/*-transcription.ts` | the Deepgram and OpenAI-shaped wires, and `createTranscriptionProvider`                     |
+| `auth/`                        | `@providerkit/core/auth` — sign-in flows and `tokenSource`, fetch only                      |
 
 Scope of `auth/`: it signs in and refreshes. Token storage and sign-in screens stay in the app.
 

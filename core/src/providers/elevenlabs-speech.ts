@@ -8,6 +8,7 @@ import {
   describeAudio,
   prepareSpeech,
   resolveLimits,
+  safeAudioUrl,
   sniffFormat,
   synthesizeOnce,
   unusable,
@@ -138,17 +139,6 @@ const startsLikeJson = (bytes: Uint8Array) => {
 const HEADER_SAFE = /^[\x20-\x7e]+$/;
 const MAX_PAGES = 20;
 const PAGE_TIMEOUT_MS = 30_000;
-const MAX_PREVIEW_URL = 2_048;
-
-// A page puts this URL in `<audio src>` with no check of its own, so a `javascript:`, `data:` or
-// plain `http:` value, credentials in the URL or an endless string is dropped, never repaired.
-function previewUrl(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length > MAX_PREVIEW_URL || !URL.canParse(value))
-    return undefined;
-  const url = new URL(value);
-  const safe = url.protocol === "https:" && !url.username && !url.password;
-  return safe && url.href.length <= MAX_PREVIEW_URL ? url.href : undefined;
-}
 
 /**
  * The error a caller sees: kind, status and retry timing, never the vendor's words, which can
@@ -242,7 +232,7 @@ export async function listElevenLabsVoices(config: {
         continue;
       seen.add(voice.voice_id);
       const verified = Array.isArray(voice.verified_languages) ? voice.verified_languages : [];
-      const preview = previewUrl(voice.preview_url);
+      const preview = safeAudioUrl(voice.preview_url);
       voices.push({
         id: voice.voice_id,
         name: typeof voice.name === "string" && voice.name ? voice.name : voice.voice_id,
