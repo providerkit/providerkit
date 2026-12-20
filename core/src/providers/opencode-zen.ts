@@ -23,8 +23,6 @@ import type {
   ToolDefinition,
 } from "../types.ts";
 
-/** The User-Agent the OpenCode CLI sends (captured from OpenCode v2.6.4). */
-export const OPENCODE_CLI_USER_AGENT = "opencode/latest/2.6.4/cli";
 /** OpenCode's public credential for free models without an account. */
 export const OPENCODE_PUBLIC_API_KEY = "public";
 /** First line of the harness preamble, which makes the prepend idempotent. */

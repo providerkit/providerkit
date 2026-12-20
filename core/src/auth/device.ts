@@ -21,6 +21,9 @@ export interface DeviceEndpoint {
   /** Extra fields on the code request only (xAI wants a `referrer`, OpenCode
    *  Console wants `supports_org_scope: true`). */
   extra?: Record<string, string | boolean>;
+  /** Extra headers on every device and token request (OpenCode Console reads
+   *  the OpenCode CLI User-Agent to identify the client). */
+  headers?: Record<string, string>;
   encode: "form" | "json";
 }
 
@@ -48,7 +51,7 @@ export async function requestDeviceCode(
       ...(endpoint.scope ? { scope: endpoint.scope } : {}),
       ...endpoint.extra,
     },
-    { encode: endpoint.encode },
+    { encode: endpoint.encode, headers: endpoint.headers },
   );
   const userCode = str(body.user_code);
   const deviceCode = str(body.device_code);
@@ -98,7 +101,7 @@ export async function pollDeviceToken(
         device_code: prompt.deviceCode,
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       },
-      { encode: endpoint.encode, allowErrorBody: true },
+      { encode: endpoint.encode, allowErrorBody: true, headers: endpoint.headers },
     );
     if (str(body.access_token)) return body;
 

@@ -15,8 +15,8 @@ import { anthropicProvider } from "./anthropic.ts";
 import { geminiProvider } from "./gemini.ts";
 import { openaiProvider } from "./openai.ts";
 import { responsesProvider } from "./responses.ts";
+import { OPENCODE_CLI_USER_AGENT } from "../opencode-cli.ts";
 import {
-  OPENCODE_CLI_USER_AGENT,
   OPENCODE_PUBLIC_API_KEY,
   applyOpenCodeHarness,
   createOpenCodeReplyFilter,
@@ -24,8 +24,8 @@ import {
   isZenFreeModel,
   openCodeTraceHeaders,
 } from "./opencode-zen.ts";
+export { OPENCODE_CLI_USER_AGENT } from "../opencode-cli.ts";
 export {
-  OPENCODE_CLI_USER_AGENT,
   OPENCODE_PUBLIC_API_KEY,
   forgeOpenCodeIdentity,
   forgeOpenCodeSessionId,

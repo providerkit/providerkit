@@ -145,7 +145,12 @@ export async function postToken(
   host: AuthHost,
   url: string,
   params: Record<string, string | boolean>,
-  opts: { encode: "json" | "form"; allowErrorBody?: boolean },
+  opts: {
+    encode: "json" | "form";
+    allowErrorBody?: boolean;
+    /** Extra headers on the request, for vendors that identify the client. */
+    headers?: Record<string, string>;
+  },
 ): Promise<Record<string, unknown>> {
   const json = opts.encode === "json";
   const formEntries = () =>
@@ -155,6 +160,7 @@ export async function postToken(
     headers: {
       "Content-Type": json ? "application/json" : "application/x-www-form-urlencoded",
       Accept: "application/json",
+      ...opts.headers,
     },
     body: json ? JSON.stringify(params) : new URLSearchParams(formEntries()).toString(),
   });
