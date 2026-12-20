@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { listAntigravityModels } from "../src/auth/index.ts";
-import { ANTIGRAVITY_USER_AGENT, listModels, type ProviderPresetId } from "../src/index.ts";
+import {
+  ANTIGRAVITY_USER_AGENT,
+  listModels,
+  OPENCODE_CLI_USER_AGENT,
+  type ProviderPresetId,
+} from "../src/index.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -435,6 +440,41 @@ describe("listModels", () => {
     const deepinfra = vi.fn<typeof fetch>().mockResolvedValue(json({ data: [{ id: "m1" }] }));
     await listModels({ preset: "deepinfra", apiKey: "k", fetchImpl: deepinfra });
     expect(String(deepinfra.mock.calls[0]![0])).toBe("https://api.deepinfra.com/v1/openai/models");
+  });
+
+  it("reads Zen's catalog with the CLI User-Agent and drops non-chat metadata entries", async () => {
+    const seen: { url: string; headers: Headers }[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), headers: new Headers(init?.headers) });
+      return json({
+        data: [
+          {
+            id: "big-pickle",
+            type: "chat",
+            recommended_api: "chat-completions",
+            name: "Big Pickle",
+            created: 1797772601,
+            limit: { context: 200_000 },
+          },
+          { id: "subq-savant-1.4-free", type: "chat", recommended_api: "responses" },
+          { id: "jev-1.13-free", type: "decision", recommended_api: "systemone" },
+          { id: "gpt-image-2.5-sunburst", type: "image", recommended_api: "images" },
+          { id: "grok-voice-tts-1.0", type: "speech", recommended_api: "speech" },
+        ],
+      });
+    };
+    const models = await listModels({ preset: "opencode-zen", fetchImpl });
+    expect(seen[0]?.url).toBe("https://opencode.ai/inference/openai/v1/models");
+    expect(seen[0]?.headers.get("user-agent")).toBe(OPENCODE_CLI_USER_AGENT);
+    expect(models).toEqual([
+      {
+        id: "big-pickle",
+        name: "Big Pickle",
+        created: 1_797_772_601_000,
+        contextLength: 200_000,
+      },
+      { id: "subq-savant-1.4-free" },
+    ]);
   });
 
   it("supports custom local endpoints without a key and rejects unknown presets or bad URLs", async () => {
