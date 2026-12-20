@@ -22,6 +22,7 @@ import {
   type Credential,
 } from "./oauth.ts";
 import { pollDeviceToken, requestDeviceCode, type DeviceEndpoint } from "./device.ts";
+import { OPENCODE_CLI_USER_AGENT } from "../opencode-cli.ts";
 import {
   ANTIGRAVITY_CLIENT_METADATA,
   ANTIGRAVITY_DAILY_API,
@@ -123,7 +124,7 @@ function refreshWith(
           grant_type: "refresh_token",
           refresh_token: credential.refreshToken,
         },
-        { encode: endpoint.encode },
+        { encode: endpoint.encode, headers: endpoint.headers },
       ),
       credential.refreshToken,
     );
@@ -540,12 +541,14 @@ function openrouterFlow(host: AuthHost): AuthFlow {
 // Matches `opencode auth login opencode` in OpenCode v2 (`packages/core/src/plugin/provider/opencode.ts`)
 // and `cc-proxy auth login opencode-zen --device`. The Console returns a relative
 // `verification_uri_complete` (`/console/device?user_code=…&client_id=opencode-cli`),
-// which `requestDeviceCode` resolves against `deviceUrl`.
+// which `requestDeviceCode` resolves against `deviceUrl`. Every Console request
+// carries the OpenCode CLI User-Agent so Console sees the same client as the CLI.
 
 const OPENCODE_ZEN_DEVICE: DeviceEndpoint = {
   clientId: "opencode-cli",
   deviceUrl: "https://opencode.ai/console/auth/device/code",
   tokenUrl: "https://opencode.ai/console/auth/device/token",
+  headers: { "User-Agent": OPENCODE_CLI_USER_AGENT },
   extra: { supports_org_scope: true },
   encode: "json",
 };
@@ -584,7 +587,7 @@ function opencodeZenRefresh(host: AuthHost): AuthFlow["refresh"] {
         grant_type: "refresh_token",
         refresh_token: credential.refreshToken,
       },
-      { encode: "json" },
+      { encode: "json", headers: OPENCODE_ZEN_DEVICE.headers },
     );
     const fresh = opencodeZenCredential(body, credential.refreshToken);
     return credential.account && !fresh.account ? { ...fresh, account: credential.account } : fresh;

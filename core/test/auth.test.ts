@@ -373,6 +373,7 @@ describe("the other flows", () => {
       client_id: "opencode-cli",
       supports_org_scope: true,
     });
+    expect(calls[0]!.headers.get("user-agent")).toBe("opencode/latest/2.6.4/cli");
     expect(onPrompt).toHaveBeenCalledWith({
       url: "https://opencode.ai/console/device?user_code=VHDD-TRPN&client_id=opencode-cli",
       userCode: "VHDD-TRPN",
@@ -384,6 +385,8 @@ describe("the other flows", () => {
     const refreshed = await createAuthFlow("opencode-zen", host).refresh(cred);
     expect(refreshed.accessToken).toBe("oc_tok_2");
     expect(refreshed.account).toBe("org-alpha");
+    expect(calls[1]!.headers.get("user-agent")).toBe("opencode/latest/2.6.4/cli");
+    expect(calls[2]!.headers.get("user-agent")).toBe("opencode/latest/2.6.4/cli");
     vi.useRealTimers();
   });
 

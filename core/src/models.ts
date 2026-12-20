@@ -15,7 +15,7 @@ import type { Effort } from "./types.ts";
 import { listAntigravityModels } from "./auth/antigravity-models.ts";
 import { listChatGPTModels } from "./auth/chatgpt-models.ts";
 import { asRecord, authFetch, num, str, webUrl } from "./auth/oauth.ts";
-import { OPENCODE_CLI_USER_AGENT } from "./providers/opencode-zen.ts";
+import { OPENCODE_CLI_USER_AGENT } from "./opencode-cli.ts";
 
 /** One live model entry returned by a provider's catalog endpoint. */
 export interface ListedModel {
