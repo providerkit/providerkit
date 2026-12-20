@@ -556,7 +556,7 @@ describe("opencode-go — the session header", () => {
   describe("antigravity", () => {
     const hi = [{ role: "user" as const, content: "hi" }];
 
-    it("wraps the Gemini request in the Cloud Code Assist envelope and picks the per-model UA", async () => {
+    it("wraps the Gemini request in the Cloud Code Assist envelope with the Hub headers", async () => {
       const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
       const provider = createPresetProvider("antigravity", {
         apiKey: "tok",
@@ -591,16 +591,93 @@ describe("opencode-go — the session header", () => {
         "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse",
       );
       expect(headers.get("authorization")).toBe("Bearer tok");
-      expect(headers.get("user-agent")).toContain("antigravity/cli/");
+      expect(headers.get("user-agent")).toMatch(/^antigravity\/hub\/\d+\.\d+\.\d+ \S+\/\S+$/);
+      expect(headers.get("x-client-name")).toBe("antigravity");
+      expect(headers.get("x-client-version")).toBe("1.110.0");
+      expect(headers.get("x-goog-api-client")).toContain("gl-node/");
       expect(body.model).toBe("gemini-4-argon-high");
+      expect(body.userAgent).toBe("antigravity");
       expect(body.project).toBe("proj-123");
       expect(body.requestType).toBe("agent");
       expect(body.request.sessionId).toMatch(/^-\d+$/);
-      expect(body.request.systemInstruction.parts[0].text).toBe("Keep it brief.");
+      expect(headers.get("x-machine-session-id")).toBe(body.request.sessionId);
+      // Only the Antigravity identity stays in systemInstruction; the caller's
+      // prompt moves into the first user turn, billing header stripped and
+      // client names neutralized.
+      expect(body.request.systemInstruction).toEqual({
+        role: "user",
+        parts: [{ text: expect.stringContaining("You are Antigravity") }],
+      });
+      expect(body.request.contents[0].parts[0].text).toBe(
+        "<system-instructions>\n" +
+          "You are a Claude agent, built on the vendor's Claude Agent SDK.\n\nKeep it brief.\n" +
+          "</system-instructions>",
+      );
+      expect(body.request.contents[0].parts[1].text).toBe("hi");
+      expect(body.request.generationConfig).toEqual({
+        thinkingConfig: { includeThoughts: true, thinkingBudget: 16000 },
+      });
       expect(body.request.tools[0].functionDeclarations[0].parameters).toEqual({
         type: "object",
         properties: { tags: { type: "array", items: { type: "string" } } },
       });
+    });
+
+    it("derives the session id from the conversation when the caller sends none", async () => {
+      const send = async (content: string) => {
+        const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
+        const provider = createPresetProvider("antigravity", {
+          apiKey: "tok",
+          model: "gemini-4-argon-high",
+          projectId: "proj-123",
+          fetchImpl,
+        });
+        await drain(provider.createStream([{ role: "user", content }], []));
+        return JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body)).request.sessionId as string;
+      };
+      const first = await send("hello");
+      expect(first).toBe(await send("hello"));
+      expect(first).toMatch(/^-\d+$/);
+      expect(await send("something else")).not.toBe(first);
+    });
+
+    it("sends Cloud Code a Gemini responseSchema, or carries an unsupported schema in the prompt", async () => {
+      const jsonCall = async (schema: Record<string, unknown>) => {
+        const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => ok());
+        const provider = createPresetProvider("antigravity", {
+          apiKey: "tok",
+          model: "gemini-4-argon-high",
+          projectId: "proj-123",
+          fetchImpl,
+        });
+        await drain(
+          provider.createStream(hi, [], {
+            json: { name: "tags", schema: { type: "object", ...schema } },
+          }),
+        );
+        return JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body)).request;
+      };
+      const supported = await jsonCall({
+        properties: { tags: { type: "array", items: { type: "string" } } },
+        required: ["tags"],
+      });
+      expect(supported.generationConfig.responseMimeType).toBe("application/json");
+      expect(supported.generationConfig.responseJsonSchema).toBeUndefined();
+      expect(supported.generationConfig.responseSchema).toEqual({
+        type: "OBJECT",
+        properties: { tags: { type: "ARRAY", items: { type: "STRING" } } },
+        required: ["tags"],
+      });
+
+      const unsupported = await jsonCall({
+        properties: {
+          kind: { type: "string", enum: ["a", "b"] },
+          value: { anyOf: [{ type: "string" }, { type: "number" }] },
+        },
+      });
+      expect(unsupported.generationConfig.responseSchema).toBeUndefined();
+      expect(unsupported.generationConfig.responseMimeType).toBeUndefined();
+      expect(unsupported.contents[0].parts[0].text).toContain("Respond with a single JSON object");
     });
 
     it("falls back from daily to prod when daily returns 404 before any output", async () => {

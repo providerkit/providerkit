@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { listAntigravityModels } from "../src/auth/index.ts";
-import { ANTIGRAVITY_CLI_USER_AGENT, listModels, type ProviderPresetId } from "../src/index.ts";
+import { ANTIGRAVITY_USER_AGENT, listModels, type ProviderPresetId } from "../src/index.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -19,7 +19,7 @@ const hang: typeof fetch = (_input, init) =>
 describe("listAntigravityModels", () => {
   const credential = { accessToken: "ya29.tok", projectId: "cca-proj-1" };
 
-  it("posts to Cloud Code Assist with the CLI user agent, project id and no redirects", async () => {
+  it("posts to Cloud Code Assist with the Hub user agent, client headers, project id and no redirects", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       json({
         models: {
@@ -51,7 +51,50 @@ describe("listAntigravityModels", () => {
     expect(JSON.parse(String(init?.body))).toEqual({ project: "cca-proj-1" });
     const headers = new Headers(init?.headers);
     expect(headers.get("authorization")).toBe("Bearer ya29.tok");
-    expect(headers.get("user-agent")).toBe(ANTIGRAVITY_CLI_USER_AGENT);
+    expect(headers.get("user-agent")).toBe(ANTIGRAVITY_USER_AGENT);
+    expect(headers.get("x-client-name")).toBe("antigravity");
+    expect(headers.get("x-client-version")).toBe("1.110.0");
+    expect(headers.get("x-goog-api-client")).toContain("gl-node/");
+  });
+
+  it("includes tiered aliases and hides disabled placeholders and old Gemini generations", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      json({
+        models: {
+          "gemini-4-argon-high": { displayName: "Gemini 4 Argon" },
+          "gemini-3.8-flash-tiered": { displayName: "Gemini 3.8 Flash Tiered" },
+          "gemini-3.5-flash": {},
+          "gemini-2.5-flash": {},
+          "gemini-pro-agent": {},
+          "gemini-4-argon-disabled": {},
+          "claude-opus-5-5-high": { disabled: true },
+        },
+        agentModelSorts: [
+          {
+            groups: [
+              {
+                modelIds: [
+                  "gemini-4-argon-high",
+                  "gemini-3.5-flash",
+                  "gemini-2.5-flash",
+                  "gemini-pro-agent",
+                  "gemini-4-argon-disabled",
+                ],
+              },
+            ],
+          },
+        ],
+        tieredModelIds: {
+          free: ["gemini-3.8-flash-tiered", "claude-opus-5-5-high"],
+        },
+      }),
+    );
+
+    expect(await listAntigravityModels(credential, { fetchImpl })).toEqual([
+      { id: "gemini-4-argon-high", name: "Gemini 4 Argon" },
+      { id: "gemini-3.5-flash" },
+      { id: "gemini-3.8-flash-tiered", name: "Gemini 3.8 Flash Tiered" },
+    ]);
   });
 
   it("falls back from daily to prod on 404, 503 or transport failure, and never on 401", async () => {

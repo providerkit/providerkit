@@ -1,8 +1,8 @@
 import { classifyHttp, isTransportFailure, ProviderError } from "../errors.ts";
 import {
-  ANTIGRAVITY_CLI_USER_AGENT,
   ANTIGRAVITY_DAILY_API,
   ANTIGRAVITY_PROD_API,
+  antigravityHeaders,
 } from "../providers/antigravity.ts";
 import { asRecord, authFetch, num, str, webUrl, type AuthHost, type Credential } from "./oauth.ts";
 
@@ -26,7 +26,7 @@ const FALLBACK_STATUSES = new Set([403, 404, 500, 502, 503, 504]);
  * `v1internal:fetchAvailableModels`. Never falls back to static model ids.
  *
  * Hosts that cannot set `User-Agent` on `fetch` (such as Chromium MV3 service
- * workers) must stamp `ANTIGRAVITY_CLI_USER_AGENT` before calling this so Cloud
+ * workers) must stamp `ANTIGRAVITY_USER_AGENT` before calling this so Cloud
  * Code Assist returns the full agent model catalog.
  */
 export async function listAntigravityModels(
@@ -55,7 +55,7 @@ export async function listAntigravityModels(
           Accept: "application/json",
           "Content-Type": "application/json",
           Authorization: `Bearer ${credential.accessToken}`,
-          "User-Agent": ANTIGRAVITY_CLI_USER_AGENT,
+          ...antigravityHeaders(),
         },
         body: JSON.stringify(credential.projectId ? { project: credential.projectId } : {}),
       });
@@ -90,6 +90,19 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Gemini generations below 3.5 (and the unversioned aliases) are hidden from the
+ *  listing in favor of the current line; a configured id still works. */
+function isOldGemini(id: string): boolean {
+  if (id === "gemini-pro-agent") return true;
+  const match = /^gemini-(\d+(?:\.\d+)?)/.exec(id);
+  return match !== null && Number.parseFloat(match[1]!) < 3.5;
+}
+
+/** A backend placeholder for a model the account can't use (`*-disabled`). */
+function isDisabledPlaceholder(id: string, meta: Record<string, unknown>): boolean {
+  return id.endsWith("-disabled") || meta.disabled === true;
+}
+
 function parseAntigravityModels(text: string): AntigravityModel[] {
   let payload: unknown;
   try {
@@ -102,8 +115,7 @@ function parseAntigravityModels(text: string): AntigravityModel[] {
   const sorts = payload.agentModelSorts;
   if (!isPlainObject(models) || !Array.isArray(sorts)) throw invalidCatalog();
 
-  const seen = new Set<string>();
-  const out: AntigravityModel[] = [];
+  const candidates: string[] = [];
   for (const sort of sorts) {
     const groups = asRecord(sort).groups;
     if (!Array.isArray(groups)) continue;
@@ -112,20 +124,39 @@ function parseAntigravityModels(text: string): AntigravityModel[] {
       if (!Array.isArray(ids)) continue;
       for (const rawId of ids) {
         const id = str(rawId)?.trim();
-        if (!id || seen.has(id) || !Object.hasOwn(models, id)) continue;
-        seen.add(id);
-        const meta = asRecord(models[id]);
-        const displayName = str(meta.displayName)?.trim();
-        const maxTokens = num(meta.maxTokens);
-        out.push({
-          id,
-          ...(displayName && displayName !== id ? { name: displayName } : {}),
-          ...(maxTokens !== undefined && Number.isSafeInteger(maxTokens) && maxTokens > 0
-            ? { contextLength: maxTokens }
-            : {}),
-        });
+        if (id) candidates.push(id);
       }
     }
+  }
+  // `tieredModelIds` lists routing aliases (`gemini-3.8-flash-tiered`, ...)
+  // that can be missing from the sort groups.
+  const tiered = payload.tieredModelIds;
+  if (isPlainObject(tiered)) {
+    for (const list of Object.values(tiered)) {
+      if (!Array.isArray(list)) continue;
+      for (const rawId of list) {
+        const id = str(rawId)?.trim();
+        if (id) candidates.push(id);
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const out: AntigravityModel[] = [];
+  for (const id of candidates) {
+    if (seen.has(id) || !Object.hasOwn(models, id)) continue;
+    seen.add(id);
+    const meta = asRecord(models[id]);
+    if (isDisabledPlaceholder(id, meta) || isOldGemini(id)) continue;
+    const displayName = str(meta.displayName)?.trim();
+    const maxTokens = num(meta.maxTokens);
+    out.push({
+      id,
+      ...(displayName && displayName !== id ? { name: displayName } : {}),
+      ...(maxTokens !== undefined && Number.isSafeInteger(maxTokens) && maxTokens > 0
+        ? { contextLength: maxTokens }
+        : {}),
+    });
   }
   return out;
 }

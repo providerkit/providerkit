@@ -23,9 +23,11 @@ import {
 } from "./oauth.ts";
 import { pollDeviceToken, requestDeviceCode, type DeviceEndpoint } from "./device.ts";
 import {
+  ANTIGRAVITY_CLIENT_METADATA,
   ANTIGRAVITY_DAILY_API,
-  ANTIGRAVITY_IDE_USER_AGENT,
+  ANTIGRAVITY_DEFAULT_PROJECT_ID,
   ANTIGRAVITY_PROD_API,
+  antigravityHeaders,
 } from "../providers/antigravity.ts";
 
 /** What the user must do on the vendor's page to finish signing in. */
@@ -590,10 +592,12 @@ function opencodeZenRefresh(host: AuthHost): AuthFlow["refresh"] {
 }
 
 // ── Google Antigravity (Cloud Code Assist): PKCE + project discovery ──────
-// Mirrors `cc-proxy/src/providers/antigravity.rs` and `opencodex/src/oauth/google-antigravity.ts`.
+// Mirrors `cc-proxy/src/providers/antigravity.rs` and opencodex's
+// google-antigravity sign-in, with the project discovery and onboarding
+// sequence of badrisnarayanan/antigravity-claude-proxy (2026-12).
 // Signs in with Google OAuth PKCE using the public Antigravity desktop client,
-// then discovers the Cloud Code Assist `projectId` via `loadCodeAssist` (with
-// `onboardUser` fallback for accounts without a project yet).
+// then discovers the Cloud Code Assist `projectId` via `loadCodeAssist`, or
+// onboards the account with `onboardUser` when it has no project yet.
 
 const ANTIGRAVITY = {
   clientId: [
@@ -609,7 +613,6 @@ const ANTIGRAVITY = {
   prodApi: ANTIGRAVITY_PROD_API,
   dailyApi: ANTIGRAVITY_DAILY_API,
   apiVersion: "v1internal",
-  ideUserAgent: ANTIGRAVITY_IDE_USER_AGENT,
   scopes: [
     "https://www.googleapis.com/auth/cloud-platform",
     "https://www.googleapis.com/auth/userinfo.email",
@@ -617,8 +620,8 @@ const ANTIGRAVITY = {
     "https://www.googleapis.com/auth/cclog",
     "https://www.googleapis.com/auth/experimentsandconfigs",
   ].join(" "),
-  onboardAttempts: 5,
-  onboardPollMs: 2_000,
+  onboardAttempts: 10,
+  onboardPollMs: 5_000,
 } as const;
 
 /** The authorize URL to open for Google Antigravity. Exported so tests can pin the exact params. */
@@ -648,75 +651,91 @@ function extractAntigravityProjectId(data: Record<string, unknown>): string | un
   return undefined;
 }
 
-/** Discover the Cloud Code Assist project for an Antigravity access token. */
+function antigravityRequestHeaders(accessToken: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${accessToken}`,
+    Accept: "application/json",
+    "Content-Type": "application/json",
+    ...antigravityHeaders(),
+  };
+}
+
+/**
+ * Discover the Cloud Code Assist project for an Antigravity access token.
+ *
+ * `loadCodeAssist` runs on prod then daily with the protobuf client metadata;
+ * when the account has no project yet, `onboardUser` picks the default allowed
+ * tier and polls daily then prod. A project id the onboarding could not
+ * discover falls back to the reference client's shared id.
+ */
 export async function discoverAntigravityProject(
   host: AuthHost,
   accessToken: string,
   signal?: AbortSignal,
-): Promise<string | undefined> {
-  const headers = {
-    Authorization: `Bearer ${accessToken}`,
-    Accept: "application/json",
-    "Content-Type": "application/json",
-    "User-Agent": ANTIGRAVITY.ideUserAgent,
-  };
-  try {
-    const loadRes = await authFetch(
-      host,
-      `${ANTIGRAVITY.prodApi}/${ANTIGRAVITY.apiVersion}:loadCodeAssist`,
-      {
+): Promise<string> {
+  const headers = antigravityRequestHeaders(accessToken);
+  const metadata = { ...ANTIGRAVITY_CLIENT_METADATA };
+  let allowedTiers: unknown;
+  let loaded = false;
+  for (const base of [ANTIGRAVITY.prodApi, ANTIGRAVITY.dailyApi]) {
+    try {
+      const loadRes = await authFetch(host, `${base}/${ANTIGRAVITY.apiVersion}:loadCodeAssist`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ metadata: { ideType: "ANTIGRAVITY" } }),
+        body: JSON.stringify({ metadata, mode: 1 }),
         ...(signal ? { signal } : {}),
-      },
-    );
-    if (loadRes.ok) {
+      });
+      if (!loadRes.ok) continue;
       const payload = asRecord(parseJson(await loadRes.text().catch(() => "")));
       const found = extractAntigravityProjectId(payload);
       if (found) return found;
-    }
-  } catch (err) {
-    if (signal?.aborted) throw err;
-  }
-
-  for (let attempt = 0; attempt < ANTIGRAVITY.onboardAttempts; attempt++) {
-    if (signal?.aborted) throw signal.reason ?? new Error("Aborted");
-    try {
-      const onboardRes = await authFetch(
-        host,
-        `${ANTIGRAVITY.dailyApi}/${ANTIGRAVITY.apiVersion}:onboardUser`,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            tier_id: "free-tier",
-            metadata: {
-              ide_type: "ANTIGRAVITY",
-              ide_name: "antigravity",
-              ide_version: "2.5.5",
-            },
-          }),
-          ...(signal ? { signal } : {}),
-        },
-      );
-      if (onboardRes.ok) {
-        const payload = asRecord(parseJson(await onboardRes.text().catch(() => "")));
-        if (payload.done === true) {
-          const found = extractAntigravityProjectId(asRecord(payload.response));
-          if (found) return found;
-        }
-      } else if (onboardRes.status !== 429 && onboardRes.status < 500) {
-        return undefined;
-      }
+      allowedTiers = payload.allowedTiers;
+      loaded = true;
+      break;
     } catch (err) {
       if (signal?.aborted) throw err;
     }
-    if (attempt + 1 < ANTIGRAVITY.onboardAttempts) {
-      await waitMs(ANTIGRAVITY.onboardPollMs, signal);
+  }
+
+  if (loaded) {
+    const tiers = Array.isArray(allowedTiers) ? allowedTiers.map(asRecord) : [];
+    const tier = tiers.find((candidate) => candidate.isDefault === true) ?? tiers[0];
+    const tierId = str(tier?.id) ?? "free-tier";
+    const onboardBody = JSON.stringify({ tierId, metadata });
+    for (const base of [ANTIGRAVITY.dailyApi, ANTIGRAVITY.prodApi]) {
+      for (let attempt = 0; attempt < ANTIGRAVITY.onboardAttempts; attempt++) {
+        if (signal?.aborted) throw signal.reason ?? new Error("Aborted");
+        try {
+          const onboardRes = await authFetch(
+            host,
+            `${base}/${ANTIGRAVITY.apiVersion}:onboardUser`,
+            {
+              method: "POST",
+              headers,
+              body: onboardBody,
+              ...(signal ? { signal } : {}),
+            },
+          );
+          if (onboardRes.ok) {
+            const payload = asRecord(parseJson(await onboardRes.text().catch(() => "")));
+            if (payload.done === true) {
+              const found = extractAntigravityProjectId(asRecord(payload.response));
+              if (found) return found;
+            }
+          } else {
+            break;
+          }
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          break;
+        }
+        if (attempt + 1 < ANTIGRAVITY.onboardAttempts) {
+          await waitMs(ANTIGRAVITY.onboardPollMs, signal);
+        }
+      }
     }
   }
-  return undefined;
+  return ANTIGRAVITY_DEFAULT_PROJECT_ID;
 }
 
 function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
@@ -770,12 +789,6 @@ function antigravityFlow(host: AuthHost): AuthFlow {
       });
       const credential = antigravityCredential(body);
       const projectId = await discoverAntigravityProject(host, credential.accessToken, signal);
-      if (!projectId) {
-        throw authError(
-          "setup_required",
-          "Antigravity login could not discover a Cloud Code Assist project for this Google account.",
-        );
-      }
       return { ...credential, projectId };
     },
     async refresh(credential) {

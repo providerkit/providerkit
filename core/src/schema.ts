@@ -303,16 +303,43 @@ function cutRefLoops(node: unknown, target: string, safe: boolean): unknown {
 }
 
 /**
+ * Merge `anyOf` branches that only narrow a string enum. That is the one union
+ * Cloud Code's Claude bridge carries over intact (cc-proxy `clean_json_schema`).
+ */
+function mergeStringEnumUnion(
+  branches: Record<string, unknown>[],
+): Record<string, unknown> | undefined {
+  const firstType = branches[0]?.type;
+  if (firstType === "null" || typeof firstType !== "string") return undefined;
+  const merged: string[] = [];
+  for (const branch of branches) {
+    if (branch.type !== firstType) return undefined;
+    if (Object.keys(branch).some((key) => key !== "type" && key !== "enum")) return undefined;
+    if (!Array.isArray(branch.enum)) return undefined;
+    for (const value of branch.enum) {
+      if (typeof value === "string" && !merged.includes(value)) merged.push(value);
+    }
+  }
+  if (merged.length === 0) return undefined;
+  return { type: firstType, enum: merged };
+}
+
+/**
  * Sanitize a JSON Schema to the OpenAPI 3.0 subset Google's Cloud Code Assist
  * (`antigravity`) accepts in its `parameters` field (`type`, `nullable`,
- * `description`, `format`, `enum`, `properties`, `items`, `required`, `anyOf`).
- * Mirrors cc-proxy's `clean_json_schema`, including the `{ type: "string" }`
- * fallback when an array omits `items`.
+ * `description`, `format`, `enum`, `properties`, `items`, `required`).
+ * Mirrors cc-proxy's `clean_json_schema`: no `anyOf` ever goes out (Cloud Code's
+ * Claude bridge turns it into an invalid `input_schema`), so a union collapses
+ * to a nullable field or a merged string enum, and otherwise widens away to an
+ * unconstrained node. An array without `items` gets `{ type: "string" }`.
  */
 export function toAntigravityToolSchema(node: unknown): Record<string, unknown> {
   if (!isSchemaObject(node)) return { type: "object" };
   const out: Record<string, unknown> = {};
   let nullable = node.nullable === true;
+  // Set when a union widens away: the node stays deliberately unconstrained
+  // (an empty schema is valid), so the `type: "string"` fallback must not fire.
+  let widened = false;
 
   if (typeof node.type === "string") {
     if (node.type === "null") nullable = true;
@@ -368,9 +395,11 @@ export function toAntigravityToolSchema(node: unknown): Record<string, unknown> 
       : undefined;
   if (union) {
     const branches: Record<string, unknown>[] = [];
+    let sawNull = false;
     for (const branch of union) {
       if (isSchemaObject(branch) && branch.type === "null") {
         out.nullable = true;
+        sawNull = true;
         continue;
       }
       branches.push(toAntigravityToolSchema(branch));
@@ -380,14 +409,121 @@ export function toAntigravityToolSchema(node: unknown): Record<string, unknown> 
         if (!(k in out)) out[k] = v;
       }
     } else if (branches.length > 0) {
-      out.anyOf = branches;
+      const merged = mergeStringEnumUnion(branches);
+      if (merged) {
+        for (const [k, v] of Object.entries(merged)) {
+          if (!(k in out)) out[k] = v;
+        }
+      } else {
+        widened = true;
+      }
+    } else if (sawNull) {
+      widened = true;
     }
   }
-  if (!("type" in out) && !("anyOf" in out)) {
+  if (!widened && !("type" in out)) {
     out.type = "string";
   }
   if (out.type === "array" && !("items" in out)) {
     out.items = { type: "string" };
+  }
+  return out;
+}
+
+const ANTIGRAVITY_RESPONSE_SCHEMA_TYPES = new Set([
+  "object",
+  "array",
+  "string",
+  "number",
+  "integer",
+  "boolean",
+]);
+const ANTIGRAVITY_RESPONSE_SCHEMA_KEYS = new Set([
+  "type",
+  "description",
+  "title",
+  "properties",
+  "required",
+  "items",
+  "enum",
+  "additionalProperties",
+]);
+
+/**
+ * Translate a JSON Schema to the Gemini `responseSchema` subset Cloud Code
+ * accepts. Cloud Code rejects `responseJsonSchema` (antigravity-claude-proxy
+ * #422): it takes only UPPERCASE types, declared object properties, string
+ * enums, and single-schema array items. Returns `undefined` for anything
+ * outside that subset, so the caller can carry the schema in the prompt
+ * instead of sending a request Cloud Code refuses.
+ */
+export function toAntigravityResponseSchema(
+  schema: unknown,
+  depth = 0,
+): Record<string, unknown> | undefined {
+  if (!isSchemaObject(schema) || depth > 40) return undefined;
+  if (Object.keys(schema).some((key) => !ANTIGRAVITY_RESPONSE_SCHEMA_KEYS.has(key))) {
+    return undefined;
+  }
+  const type = schema.type;
+  if (typeof type !== "string" || !ANTIGRAVITY_RESPONSE_SCHEMA_TYPES.has(type)) {
+    return undefined;
+  }
+  const out: Record<string, unknown> = { type: type.toUpperCase() };
+  if (typeof schema.description === "string") out.description = schema.description;
+  if (schema.enum !== undefined) {
+    if (
+      type !== "string" ||
+      !Array.isArray(schema.enum) ||
+      schema.enum.length === 0 ||
+      schema.enum.some((value) => typeof value !== "string")
+    ) {
+      return undefined;
+    }
+    out.enum = [...schema.enum];
+  }
+  if (type === "object") {
+    if (schema.items !== undefined) return undefined;
+    const properties = isSchemaObject(schema.properties) ? schema.properties : undefined;
+    if (!properties || Object.keys(properties).length === 0) return undefined;
+    if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) {
+      return undefined;
+    }
+    const translated: Record<string, unknown> = {};
+    for (const [name, property] of Object.entries(properties)) {
+      const child = toAntigravityResponseSchema(property, depth + 1);
+      if (!child) return undefined;
+      translated[name] = child;
+    }
+    out.properties = translated;
+    if (schema.required !== undefined) {
+      if (!Array.isArray(schema.required)) return undefined;
+      const required: string[] = [];
+      for (const name of schema.required) {
+        if (typeof name !== "string" || !Object.hasOwn(properties, name)) return undefined;
+        required.push(name);
+      }
+      out.required = required;
+    }
+  } else if (type === "array") {
+    if (
+      schema.properties !== undefined ||
+      schema.required !== undefined ||
+      schema.additionalProperties !== undefined ||
+      schema.items === undefined
+    ) {
+      return undefined;
+    }
+    const items = toAntigravityResponseSchema(schema.items, depth + 1);
+    if (!items) return undefined;
+    out.items = items;
+  } else if (
+    schema.properties !== undefined ||
+    schema.required !== undefined ||
+    schema.items !== undefined ||
+    schema.additionalProperties !== undefined
+  ) {
+    return undefined;
   }
   return out;
 }

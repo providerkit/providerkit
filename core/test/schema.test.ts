@@ -3,6 +3,8 @@ import {
   clampToSchema,
   isStrictSchema,
   toAnthropicToolSchema,
+  toAntigravityResponseSchema,
+  toAntigravityToolSchema,
   toGeminiToolSchema,
   withoutPatterns,
 } from "../src/schema.ts";
@@ -269,5 +271,98 @@ describe("withoutPatterns", () => {
       properties: { pattern: { type: "string" } },
     };
     expect(withoutPatterns(schema)).toEqual(schema);
+  });
+});
+
+describe("toAntigravityToolSchema", () => {
+  it("collapses a nullable union and merges a string enum union, never emitting anyOf", () => {
+    expect(
+      toAntigravityToolSchema({
+        anyOf: [{ type: "string", description: "a tag" }, { type: "null" }],
+      }),
+    ).toEqual({ type: "string", nullable: true, description: "a tag" });
+
+    expect(
+      toAntigravityToolSchema({
+        anyOf: [
+          { type: "string", enum: ["a", "b"] },
+          { type: "string", enum: ["b", "c"] },
+        ],
+      }),
+    ).toEqual({ type: "string", enum: ["a", "b", "c"] });
+
+    const mixed = toAntigravityToolSchema({
+      anyOf: [{ type: "string" }, { type: "number" }],
+    });
+    expect(mixed).toEqual({});
+    expect(mixed).not.toHaveProperty("anyOf");
+  });
+
+  it("keeps arrays valid without items and drops a type union to nullable", () => {
+    expect(
+      toAntigravityToolSchema({
+        type: "object",
+        properties: {
+          tags: { type: "array" },
+          count: { type: ["integer", "null"] },
+        },
+        required: ["tags", "missing"],
+      }),
+    ).toEqual({
+      type: "object",
+      properties: {
+        tags: { type: "array", items: { type: "string" } },
+        count: { type: "integer", nullable: true },
+      },
+      required: ["tags"],
+    });
+  });
+});
+
+describe("toAntigravityResponseSchema", () => {
+  it("uppercases types and keeps only the Cloud Code responseSchema subset", () => {
+    expect(
+      toAntigravityResponseSchema({
+        type: "object",
+        properties: {
+          title: { type: "string", description: "title" },
+          tags: { type: "array", items: { type: "string" } },
+          kind: { type: "string", enum: ["a", "b"] },
+        },
+        required: ["title"],
+        additionalProperties: false,
+      }),
+    ).toEqual({
+      type: "OBJECT",
+      properties: {
+        title: { type: "STRING", description: "title" },
+        tags: { type: "ARRAY", items: { type: "STRING" } },
+        kind: { type: "STRING", enum: ["a", "b"] },
+      },
+      required: ["title"],
+    });
+  });
+
+  it("returns undefined for a schema the Cloud Code subset cannot express", () => {
+    expect(
+      toAntigravityResponseSchema({
+        type: "object",
+        properties: { value: { anyOf: [{ type: "string" }, { type: "number" }] } },
+      }),
+    ).toBeUndefined();
+    expect(toAntigravityResponseSchema({ type: "object" })).toBeUndefined();
+    expect(
+      toAntigravityResponseSchema({
+        type: "object",
+        properties: { count: { type: "integer", enum: [1, 2] } },
+      }),
+    ).toBeUndefined();
+    expect(
+      toAntigravityResponseSchema({
+        type: "object",
+        properties: { items: { type: "array", items: { type: "string" } } },
+        additionalProperties: true,
+      }),
+    ).toBeUndefined();
   });
 });
