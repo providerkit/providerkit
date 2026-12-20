@@ -109,12 +109,16 @@ export class SpeechError extends ProviderError {
   }
 }
 
-/** @internal Positive integers or a RangeError, at build time, never mid-call. */
-export function resolveLimits(config: SpeechLimits): Required<SpeechLimits> {
+/** @internal Positive integers or a RangeError, at build time, never mid-call. A wire with
+ *  its own documented default (Deepgram's 2,000-character text limit) passes it here. */
+export function resolveLimits(
+  config: SpeechLimits,
+  defaults: Required<SpeechLimits> = DEFAULT_SPEECH_LIMITS,
+): Required<SpeechLimits> {
   const limits = {
-    maxInputChars: config.maxInputChars ?? DEFAULT_SPEECH_LIMITS.maxInputChars,
-    maxAudioBytes: config.maxAudioBytes ?? DEFAULT_SPEECH_LIMITS.maxAudioBytes,
-    timeoutMs: config.timeoutMs ?? DEFAULT_SPEECH_LIMITS.timeoutMs,
+    maxInputChars: config.maxInputChars ?? defaults.maxInputChars,
+    maxAudioBytes: config.maxAudioBytes ?? defaults.maxAudioBytes,
+    timeoutMs: config.timeoutMs ?? defaults.timeoutMs,
   };
   for (const [name, value] of Object.entries(limits)) {
     if (!Number.isSafeInteger(value) || value < 1) {
@@ -129,6 +133,23 @@ const refuse = (provider: string, code: string, message: string, kind: ErrorKind
 
 /** Space to tilde. Anything else in a header value is refused or altered by a runtime. */
 const HEADER_SAFE = /^[\x20-\x7e]*$/;
+
+/**
+ * @internal A key a runtime could refuse or alter in a header, or an empty one where the
+ * vendor has no keyless mode. Checked, never echoed: a runtime that rejects a header quotes
+ * its value, key included.
+ */
+export function checkApiKey(provider: string, apiKey: string, required = false): void {
+  if (!HEADER_SAFE.test(apiKey)) {
+    throw refuse(
+      provider,
+      "key_invalid",
+      "the API key holds a character that cannot be sent in a header (a line break or a character outside plain ASCII). Paste the key again",
+      "auth",
+    );
+  }
+  if (required && !apiKey) throw refuse(provider, "key_invalid", "an API key is required", "auth");
+}
 
 /**
  * @internal Trim, bound and fill in defaults. Throws BEFORE any request, and never
@@ -148,14 +169,7 @@ export function prepareSpeech(
     formats: readonly SpeechFormat[];
   },
 ): { text: string; voice: string; format: SpeechFormat } {
-  if (!HEADER_SAFE.test(defaults.apiKey)) {
-    throw refuse(
-      provider,
-      "key_invalid",
-      "the API key holds a character that cannot be sent in a header (a line break or a character outside plain ASCII). Paste the key again",
-      "auth",
-    );
-  }
+  checkApiKey(provider, defaults.apiKey);
   const text = typeof request.text === "string" ? request.text.trim() : "";
   if (!text) throw refuse(provider, "text_empty", "there is no text to speak");
   if (text.length > defaults.maxInputChars) {
@@ -242,6 +256,60 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+/** @internal Only the head is read: an error object sits at the start of a body. */
+function parseObject(bytes: Uint8Array): Record<string, unknown> | undefined {
+  try {
+    return asRecord(JSON.parse(new TextDecoder().decode(bytes.subarray(0, 64 * 1024))));
+  } catch {
+    return undefined;
+  }
+}
+
+// A JSON or text body is an error that arrived with a 200, not audio.
+const TEXT_TYPE = /^(application\/(?:[\w.+-]*\+)?json|text\/)/;
+
+/** First byte that is not blank or a control character is "{". */
+const startsLikeJson = (bytes: Uint8Array) => bytes.subarray(0, 16).find((b) => b > 0x20) === 0x7b;
+
+/**
+ * @internal A 200 reply that is not audio: a JSON error, or JSON or text where audio
+ * belongs. Audio is named by its bytes first, so a server that sends audio under a wrong
+ * content type still gets through. `undefined` means the bytes may be audio.
+ */
+export function notAudio(
+  provider: string,
+  bytes: Uint8Array,
+  contentType: string,
+): SpeechError | undefined {
+  if (bytes.byteLength === 0 || sniffFormat(bytes)) return undefined;
+  const textual = TEXT_TYPE.test(contentType);
+  const body = textual || startsLikeJson(bytes) ? parseObject(bytes) : undefined;
+  if (body) {
+    return body.error !== undefined || body.errors !== undefined
+      ? inBandFailure(provider, body)
+      : unusable(provider, "unknown", "bad_audio", "the reply is JSON and holds no audio");
+  }
+  return textual
+    ? unusable(provider, "unknown", "bad_audio", "the reply is text, not audio")
+    : undefined;
+}
+
+const MAX_SAMPLE_URL = 2_048;
+
+/**
+ * @internal A sample URL a page can put straight into `<audio src>` with no check of its
+ * own: https only, no user name or password, at most 2,048 characters once normalized.
+ * A `javascript:`, `data:` or plain `http:` value or an endless string is dropped, never
+ * repaired.
+ */
+export function safeAudioUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > MAX_SAMPLE_URL || !URL.canParse(value))
+    return undefined;
+  const url = new URL(value);
+  const safe = url.protocol === "https:" && !url.username && !url.password;
+  return safe && url.href.length <= MAX_SAMPLE_URL ? url.href : undefined;
 }
 
 // ── bytes ─────────────────────────────────────────────────────────────────

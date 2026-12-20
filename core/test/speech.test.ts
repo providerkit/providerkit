@@ -1732,15 +1732,18 @@ describe("the main entry", () => {
   it("gives the speech entry its public names and none of the helpers behind them", async () => {
     const speech = await import("../src/speech.ts");
     expect(Object.keys(speech).sort()).toEqual([
+      "DEEPGRAM_MAX_INPUT_CHARS",
       "DEFAULT_SPEECH_LIMITS",
       "ELEVENLABS_DEFAULT_MODEL",
       "SPEECH_FORMATS",
       "SPEECH_PRESET_IDS",
       "SpeechError",
+      "createDeepgramSpeechProvider",
       "createElevenLabsSpeechProvider",
       "createGeminiSpeechProvider",
       "createOpenAISpeechProvider",
       "createSpeechProvider",
+      "listDeepgramVoices",
       "listElevenLabsModels",
       "listElevenLabsVoices",
       "readWav",
