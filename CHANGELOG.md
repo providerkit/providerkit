@@ -2,6 +2,10 @@
 
 All notable changes to `@providerkit/core` will be documented in this file.
 
+## [0.39.1] - 2026-12-20
+
+- `createAuthFlow("opencode-zen", host)` now sends the OpenCode CLI User-Agent (`opencode/latest/2.6.4/cli`) on the Console device code, token poll and refresh requests, matching the OpenCode CLI and cc-proxy. `postToken` and `DeviceEndpoint` accept extra headers, and `OPENCODE_CLI_USER_AGENT` is exported from its own module so the auth entry does not load the OpenCode harness capture.
+
 ## [0.39.0] - 2026-12-20
 
 - `createDeepgramSpeechProvider` and `listDeepgramVoices` in `@providerkit/core/speech`: Deepgram text-to-speech (`POST /v1/speak`) as its own constructor, not a preset. `model` is required (Deepgram names voices as model ids such as `aura-2-thalia-en`), and `listDeepgramVoices` reads the live `tts` catalog from `GET /v1/models`. All six formats are sent with explicit encoding settings; `maxInputChars` defaults to 2,000 and a 413 past it is named `text_too_long`.
