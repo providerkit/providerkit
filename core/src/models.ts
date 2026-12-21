@@ -342,8 +342,8 @@ async function listOpenAIModels(
   const kept =
     ctx.presetId === "github-copilot"
       ? filterCopilotEntries(raws)
-      : ctx.presetId === "opencode-zen"
-        ? raws.filter(isZenChatEntry)
+      : ctx.presetId === "opencode-zen" || ctx.presetId === "opencode-go"
+        ? raws.filter(isOpenCodeChatEntry)
         : raws;
   const seenIds = new Set<string>();
   const out: ListedModel[] = [];
@@ -381,11 +381,12 @@ function matchesModality(id: string, modality: ModelModality): boolean {
 }
 
 /**
- * Zen's `/models` catalog carries every modality. Its `type` and
- * `recommended_api` metadata name the entries this package can chat with;
- * decision, image, speech, embedding and video models are not.
+ * OpenCode's (`opencode-zen` and `opencode-go`) `/models` catalogs carry every
+ * modality. Their `type` and `recommended_api` metadata name the entries this
+ * package can chat with; decision, image, speech, embedding and video models
+ * are not.
  */
-const ZEN_CHAT_APIS = new Set([
+const OPENCODE_CHAT_APIS = new Set([
   "chat-completions",
   "responses",
   "messages",
@@ -393,11 +394,11 @@ const ZEN_CHAT_APIS = new Set([
   "interactions",
 ]);
 
-function isZenChatEntry(entry: Record<string, unknown>): boolean {
+function isOpenCodeChatEntry(entry: Record<string, unknown>): boolean {
   const type = str(entry.type)?.trim();
   if (type && type !== "chat") return false;
   const api = str(entry.recommended_api)?.trim();
-  return !api || ZEN_CHAT_APIS.has(api);
+  return !api || OPENCODE_CHAT_APIS.has(api);
 }
 
 /**

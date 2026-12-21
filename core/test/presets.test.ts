@@ -272,6 +272,10 @@ describe("opencode-go — the session header", () => {
       ["grok-4.6", "https://opencode.ai/inference/go/openai/v1/responses"],
       // The family's exception, which only works because its route comes first.
       ["grok-4.5", "https://opencode.ai/inference/go/openai/v1/chat/completions"],
+      ["minimax-m2.7", "https://opencode.ai/inference/go/openai/v1/chat/completions"],
+      ["minimax-m3.1-flash", "https://opencode.ai/inference/go/openai/v1/chat/completions"],
+      ["minimax-m4", "https://opencode.ai/inference/go/openai/v1/chat/completions"],
+      ["minimax-m3", "https://opencode.ai/inference/go/anthropic/v1/messages"],
       ["muse-spark-1.3-contributor", "https://opencode.ai/inference/go/openai/v1/responses"],
       ["muse-ember-1.1", "https://opencode.ai/inference/go/openai/v1/responses"],
       ["subq-savant-1.4-free", "https://opencode.ai/inference/go/openai/v1/responses"],
@@ -292,6 +296,9 @@ describe("opencode-go — the session header", () => {
     it("reads the key as x-api-key on the Anthropic route, x-goog-api-key on Gemini and a Bearer on the rest", async () => {
       expect((await call("minimax-m3")).headers.get("x-api-key")).toBe("k");
       expect((await call("minimax-m3")).headers.get("authorization")).toBeNull();
+      expect((await call("minimax-m3.1-flash")).headers.get("authorization")).toBe("Bearer k");
+      expect((await call("minimax-m3.1-flash")).headers.get("x-api-key")).toBeNull();
+      expect((await call("minimax-m4")).headers.get("authorization")).toBe("Bearer k");
       expect((await call("claude-haiku-5-5")).headers.get("x-api-key")).toBe("k");
       expect((await call("claude-haiku-5-5")).headers.get("authorization")).toBeNull();
       expect((await call("gemini-4-argon")).headers.get("x-goog-api-key")).toBe("k");

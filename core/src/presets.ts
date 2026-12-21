@@ -480,13 +480,15 @@ export const PROVIDER_PRESETS = {
    * schema in, with an image input too.
    *
    * Go serves four wires on its v2 inference base (`https://opencode.ai/inference/go`),
-   * and `routes` picks one from the model id (cc-proxy's table): `minimax-`,
-   * `qwen` and `claude-` on Anthropic /messages (key in `x-api-key`), `gpt-`,
-   * `grok-`, `muse-` and `subq-` on /responses, `gemini-` on the Google wire
+   * and `routes` picks one from the model id (cc-proxy's table and Go's live
+   * catalog): `minimax-m2.7`, `minimax-m3.1-flash` and `minimax-m4` stay on
+   * chat completions, while the rest of `minimax-`, `qwen` and `claude-` go to
+   * Anthropic /messages (key in `x-api-key`), `gpt-`, `grok-`, `muse-` and
+   * `subq-` to /responses, `gemini-` to the Google wire
    * (`/v1beta/models/<id>:streamGenerateContent?alt=sse`), and everything else
-   * on chat completions; `grok-4.5` is the one override pinned to chat
-   * completions. Each model in a chain resolves its own route, so one preset
-   * serves a chain that crosses wires.
+   * to chat completions; `grok-4.5` is also pinned to chat completions. Each
+   * model in a chain resolves its own route, so one preset serves a chain that
+   * crosses wires.
    *
    * Muse Contributor, measured 2026-09-28 on /responses: text, images, strict
    * JSON Schema, parallel tools and tool-result round trips all passed. It
@@ -507,6 +509,15 @@ export const PROVIDER_PRESETS = {
     defaultModel: "deepseek-v4.1-flash",
     sessionHeader: "x-opencode-session",
     routes: [
+      {
+        // Go's catalog serves these MiniMax ids on chat completions
+        // (`minimax-m3.1-flash` only there; `minimax-m4` recommends it) while
+        // the rest of the family speaks Anthropic messages. It sits above the
+        // `minimax-` route because the first match wins.
+        prefixes: ["minimax-m2.7", "minimax-m3.1-flash", "minimax-m4"],
+        shape: "openai",
+        baseUrl: "https://opencode.ai/inference/go/openai/v1",
+      },
       {
         prefixes: ["minimax-", "qwen", "claude-"],
         shape: "anthropic",

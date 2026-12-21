@@ -108,10 +108,12 @@ JSON Schema and answered with the schema itself; `glm-5.3-flash`, `qwen3.8-flash
 `longcat-2.0` filled it in.
 
 Go serves four wires on `https://opencode.ai/inference/go`, and the preset picks
-one from the model id: `minimax-`, `qwen` and `claude-` models on Anthropic Messages,
-`gpt-`, `grok-`, `muse-` and `subq-` models on Responses, `gemini-` models on the
-Google wire, and everything else on chat completions; `grok-4.5` is the one
-exception, pinned to chat completions. A chain can mix them:
+one from the model id: `minimax-m2.7`, `minimax-m3.1-flash` and `minimax-m4`
+stay on chat completions while the rest of `minimax-`, `qwen` and `claude-`
+models go to Anthropic Messages, `gpt-`, `grok-`, `muse-` and `subq-` models
+go to Responses, `gemini-` models go to the Google wire, and everything else
+goes to chat completions; `grok-4.5` is also pinned to chat completions. A
+chain can mix them:
 
 ```ts
 const provider = createPresetProvider("opencode-go", {
