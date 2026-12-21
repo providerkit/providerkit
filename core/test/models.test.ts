@@ -477,6 +477,37 @@ describe("listModels", () => {
     ]);
   });
 
+  it("reads Go's catalog and drops non-chat metadata entries", async () => {
+    const seen: { url: string; headers: Headers }[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), headers: new Headers(init?.headers) });
+      return json({
+        data: [
+          { id: "deepseek-v4.1-flash", type: "chat", recommended_api: "chat-completions" },
+          { id: "minimax-m4", type: "chat", recommended_api: "chat-completions" },
+          { id: "gemini-4-argon", type: "chat", recommended_api: "interactions" },
+          { id: "claude-haiku-5-5", type: "chat", recommended_api: "messages" },
+          { id: "grok-4.7", type: "chat", recommended_api: "responses" },
+          { id: "jev-1.16", type: "decision", recommended_api: "systemone" },
+          { id: "gpt-6-luna-decision", type: "decision", recommended_api: "systemone" },
+          { id: "gemini-decision-2", type: "decision", recommended_api: "systemone" },
+          { id: "qwen3-embedding-8b", type: "embedding", recommended_api: "embeddings" },
+          { id: "gemini-embedding-2", type: "embedding", recommended_api: "embeddings" },
+        ],
+      });
+    };
+    const models = await listModels({ preset: "opencode-go", apiKey: "k", fetchImpl });
+    expect(seen[0]?.url).toBe("https://opencode.ai/inference/go/openai/v1/models");
+    expect(seen[0]?.headers.get("authorization")).toBe("Bearer k");
+    expect(models.map((model) => model.id)).toEqual([
+      "deepseek-v4.1-flash",
+      "minimax-m4",
+      "gemini-4-argon",
+      "claude-haiku-5-5",
+      "grok-4.7",
+    ]);
+  });
+
   it("supports custom local endpoints without a key and rejects unknown presets or bad URLs", async () => {
     const localFetch = vi
       .fn<typeof fetch>()

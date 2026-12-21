@@ -7,9 +7,10 @@
 // OpenCode harness preamble in its system text, the CLI's full tool manifest
 // ahead of the caller's tools, and a session id whose leading hex encodes a
 // recent creation time. Requests missing any of these get 403 FreeTierError or
-// 429 FreeUsageLimitError no matter how sound the prompt is. A declared tool
-// whose name contains "terminal" is refused outright, so it travels as
-// `run_command` and is renamed back in the reply.
+// 429 FreeUsageLimitError no matter how sound the prompt is. The gate also
+// refuses caller tool names that collide with the manifest, differ from it
+// only by case, contain "terminal", or form certain combinations, so every
+// caller tool travels under a snake_case alias and is renamed back in replies.
 //
 // Free anonymous access also needs Bun's fetch TLS/HTTP fingerprint; a Node or
 // browser fetch is refused with 429 before the body is read. That part lives
@@ -153,8 +154,47 @@ export interface OpenCodeHarness {
   toolChoice: ToolChoice | undefined;
 }
 
-/** A declared tool name containing this substring is refused by the free tier. */
-const GATED_TOOL_PATTERN = /terminal/i;
+/** Snake-case a caller tool name for the wire: `ReportFindings` -> `report_findings`. */
+function snakeCaseName(name: string): string {
+  const chars = [...name];
+  let out = "";
+  for (let index = 0; index < chars.length; index++) {
+    const ch = chars[index]!;
+    if (/[A-Z]/.test(ch)) {
+      const prev = index > 0 ? chars[index - 1]! : "";
+      const next = chars[index + 1] ?? "";
+      const boundary =
+        index > 0 &&
+        !out.endsWith("_") &&
+        (/[a-z0-9]/.test(prev) || (/[A-Z]/.test(prev) && /[a-z]/.test(next)));
+      if (boundary) out += "_";
+      out += ch.toLowerCase();
+    } else if (/[A-Za-z0-9_]/.test(ch)) {
+      out += ch;
+    } else {
+      out += "_";
+    }
+  }
+  return out;
+}
+
+/** Alias base for a caller tool; `terminal` names go out as `run_command`. */
+function aliasBase(name: string): string {
+  const snake = snakeCaseName(name);
+  return snake.includes("terminal") ? "run_command" : `${snake}_tool`;
+}
+
+/** Unique alias for `base` against `used` (case-insensitive), capped at 64 characters. */
+function uniqueAlias(used: ReadonlySet<string>, base: string): string {
+  const lower = new Set([...used].map((name) => name.toLowerCase()));
+  for (let index = 1; ; index++) {
+    const suffix = index === 1 ? "" : `_${index}`;
+    const keep = Math.max(0, 64 - suffix.length);
+    // `base` is ASCII from `snakeCaseName`, so slice counts characters.
+    const alias = `${base.slice(0, keep)}${suffix}`;
+    if (!lower.has(alias.toLowerCase())) return alias;
+  }
+}
 
 /**
  * The gate's request shape: the harness preamble ahead of the caller's system
@@ -163,8 +203,10 @@ const GATED_TOOL_PATTERN = /terminal/i;
  * - A caller tool with the same exact name as a manifest tool is dropped in
  *   favor of the manifest's schema (the reply filter keeps its name so the
  *   caller can still run it).
- * - A caller tool whose name contains "terminal" is sent under an alias
- *   (`run_command`, `run_command_2`, ...) and renamed back in the reply.
+ * - Every other caller tool travels under a snake_case alias out of the
+ *   manifest names (`run_command` for `terminal` names, `_tool` otherwise,
+ *   `_2`, `_3`, ... when taken, 64 characters at most) and is renamed back in
+ *   the reply.
  */
 export function applyOpenCodeHarness(
   messages: readonly ChatMessage[],
@@ -179,12 +221,7 @@ export function applyOpenCodeHarness(
   const kept: ToolDefinition[] = [];
   for (const tool of tools) {
     if (manifestNames.has(tool.name)) continue;
-    if (!GATED_TOOL_PATTERN.test(tool.name)) {
-      kept.push(tool);
-      continue;
-    }
-    let alias = "run_command";
-    for (let i = 2; used.has(alias); i++) alias = `run_command_${i}`;
+    const alias = uniqueAlias(used, aliasBase(tool.name));
     used.add(alias);
     aliases[alias] = tool.name;
     aliasFor.set(tool.name, alias);

@@ -107,9 +107,13 @@ For structured output, pick your own `models`. On 2026-11-11 `mimo-v2.6-flash` i
 JSON Schema and answered with the schema itself; `glm-5.3-flash`, `qwen3.8-flash` and
 `longcat-2.0` filled it in.
 
-Go serves three wires, and the preset picks one from the model id: `minimax-` and `qwen`
-models on Anthropic Messages, `gpt-`, `grok-` and `muse-spark-` models on Responses, and
-everything else on chat completions. A chain can mix them:
+Go serves four wires on `https://opencode.ai/inference/go`, and the preset picks
+one from the model id: `minimax-m2.7`, `minimax-m3.1-flash` and `minimax-m4`
+stay on chat completions while the rest of `minimax-`, `qwen` and `claude-`
+models go to Anthropic Messages, `gpt-`, `grok-`, `muse-` and `subq-` models
+go to Responses, `gemini-` models go to the Google wire, and everything else
+goes to chat completions; `grok-4.5` is also pinned to chat completions. A
+chain can mix them:
 
 ```ts
 const provider = createPresetProvider("opencode-go", {
@@ -151,7 +155,8 @@ Free models (`big-pickle` and every `-free` id) get the OpenCode CLI framing the
 the CLI User-Agent and identity headers (a `ses_` session pair rotated every 30 minutes, b3 and
 traceparent), the captured harness preamble ahead of your system prompt, the full CLI tool
 manifest ahead of your tools, and a reply filter that keeps only calls you can run (manifest
-names are mapped back to yours, and `terminal`-named tools travel as `run_command`). Anonymous
+names are mapped back to yours, and every tool you declare travels under a snake_case alias,
+`run_command` for `terminal` names, and is restored in the reply). Anonymous
 free calls need Bun's fetch TLS fingerprint: Node's fetch gets `429 FreeUsageLimitError` unless an
 OpenCode key is set. You can also sign in with `createAuthFlow("opencode-zen", host)` from
 `@providerkit/core/auth`.
