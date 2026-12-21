@@ -2,6 +2,10 @@
 
 All notable changes to `@providerkit/core` will be documented in this file.
 
+## [0.39.2] - 2026-12-21
+
+- On OpenCode Go, `deepseek-v4.1-flash-fast` now gets `reasoning_effort: "none"` for `none`, like `deepseek-v4.1-flash`, instead of being raised to `low`. The fast id accepts every level and gives 0 reasoning tokens at `none` (measured 2026-12-21).
+
 ## [0.39.1] - 2026-12-20
 
 - `createAuthFlow("opencode-zen", host)` now sends the OpenCode CLI User-Agent (`opencode/latest/2.6.4/cli`) on the Console device code, token poll and refresh requests, matching the OpenCode CLI and cc-proxy. `postToken` and `DeviceEndpoint` accept extra headers, and `OPENCODE_CLI_USER_AGENT` is exported from its own module so the auth entry does not load the OpenCode harness capture.
