@@ -107,9 +107,11 @@ For structured output, pick your own `models`. On 2026-11-11 `mimo-v2.6-flash` i
 JSON Schema and answered with the schema itself; `glm-5.3-flash`, `qwen3.8-flash` and
 `longcat-2.0` filled it in.
 
-Go serves three wires, and the preset picks one from the model id: `minimax-` and `qwen`
-models on Anthropic Messages, `gpt-`, `grok-` and `muse-spark-` models on Responses, and
-everything else on chat completions. A chain can mix them:
+Go serves four wires on `https://opencode.ai/inference/go`, and the preset picks
+one from the model id: `minimax-`, `qwen` and `claude-` models on Anthropic Messages,
+`gpt-`, `grok-`, `muse-` and `subq-` models on Responses, `gemini-` models on the
+Google wire, and everything else on chat completions; `grok-4.5` is the one
+exception, pinned to chat completions. A chain can mix them:
 
 ```ts
 const provider = createPresetProvider("opencode-go", {

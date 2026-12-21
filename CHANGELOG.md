@@ -5,6 +5,7 @@ All notable changes to `@providerkit/core` will be documented in this file.
 ## [0.39.3] - 2026-12-21
 
 - On OpenCode Zen's free models, every caller tool outside the CLI manifest now travels under a snake_case alias (`run_command` for `terminal` names, `<snake>_tool` otherwise, `_2` and up on collisions, 64 characters at most) and is restored in replies, so names that differ from a manifest tool only by case or combine in ways the gate refuses no longer get the request rejected. A caller tool with the same exact name as a manifest tool keeps the manifest's schema, a pinned `toolChoice` follows its tool's alias, and manifest calls still map back to the caller's matching tool with remapped arguments.
+- `opencode-go` now sends OpenCode 2's `/inference/go` bases: chat completions at `https://opencode.ai/inference/go/openai/v1/chat/completions`, Anthropic messages for `minimax-`, `qwen` and `claude-` at `https://opencode.ai/inference/go/anthropic/v1/messages`, Responses for `gpt-`, `grok-`, `muse-` and `subq-` at `https://opencode.ai/inference/go/openai/v1/responses` (`grok-4.5` stays on chat completions), and Gemini models at `https://opencode.ai/inference/go/google/v1beta` (`:streamGenerateContent?alt=sse`). The old `/zen/go` bases are no longer used.
 
 ## [0.39.2] - 2026-12-21
 

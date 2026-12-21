@@ -260,26 +260,42 @@ describe("opencode-go — the session header", () => {
     };
 
     it.each([
-      ["mimo-v2.6-flash", "https://opencode.ai/zen/go/v1/chat/completions"],
-      ["glm-5.3-flash", "https://opencode.ai/zen/go/v1/chat/completions"],
-      ["kimi-k3", "https://opencode.ai/zen/go/v1/chat/completions"],
-      ["minimax-m3", "https://opencode.ai/zen/go/v1/messages"],
-      ["qwen3.8-flash", "https://opencode.ai/zen/go/v1/messages"],
-      ["gpt-6-luna", "https://opencode.ai/zen/go/v1/responses"],
-      ["grok-4.7", "https://opencode.ai/zen/go/v1/responses"],
-      ["grok-4.6", "https://opencode.ai/zen/go/v1/responses"],
+      ["deepseek-v4.1-flash", "https://opencode.ai/inference/go/openai/v1/chat/completions"],
+      ["mimo-v2.6-flash", "https://opencode.ai/inference/go/openai/v1/chat/completions"],
+      ["glm-5.3-flash", "https://opencode.ai/inference/go/openai/v1/chat/completions"],
+      ["kimi-k3", "https://opencode.ai/inference/go/openai/v1/chat/completions"],
+      ["claude-haiku-5-5", "https://opencode.ai/inference/go/anthropic/v1/messages"],
+      ["minimax-m3", "https://opencode.ai/inference/go/anthropic/v1/messages"],
+      ["qwen3.8-flash", "https://opencode.ai/inference/go/anthropic/v1/messages"],
+      ["gpt-6-luna", "https://opencode.ai/inference/go/openai/v1/responses"],
+      ["grok-4.7", "https://opencode.ai/inference/go/openai/v1/responses"],
+      ["grok-4.6", "https://opencode.ai/inference/go/openai/v1/responses"],
       // The family's exception, which only works because its route comes first.
-      ["grok-4.5", "https://opencode.ai/zen/go/v1/chat/completions"],
-      ["muse-spark-1.3-contributor", "https://opencode.ai/zen/go/v1/responses"],
+      ["grok-4.5", "https://opencode.ai/inference/go/openai/v1/chat/completions"],
+      ["muse-spark-1.3-contributor", "https://opencode.ai/inference/go/openai/v1/responses"],
+      ["muse-ember-1.1", "https://opencode.ai/inference/go/openai/v1/responses"],
+      ["subq-savant-1.4-free", "https://opencode.ai/inference/go/openai/v1/responses"],
+      [
+        "gemini-4-argon",
+        "https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse",
+      ],
     ])("sends %s to %s", async (model, url) => {
       const sent = await call(model);
       expect(sent.url).toBe(url);
-      expect(sent.body.model).toBe(model);
+      if (sent.url.includes("/models/")) {
+        expect(sent.body.model).toBeUndefined();
+      } else {
+        expect(sent.body.model).toBe(model);
+      }
     });
 
-    it("reads the key as x-api-key on the Anthropic route and as a Bearer on the others", async () => {
+    it("reads the key as x-api-key on the Anthropic route, x-goog-api-key on Gemini and a Bearer on the rest", async () => {
       expect((await call("minimax-m3")).headers.get("x-api-key")).toBe("k");
       expect((await call("minimax-m3")).headers.get("authorization")).toBeNull();
+      expect((await call("claude-haiku-5-5")).headers.get("x-api-key")).toBe("k");
+      expect((await call("claude-haiku-5-5")).headers.get("authorization")).toBeNull();
+      expect((await call("gemini-4-argon")).headers.get("x-goog-api-key")).toBe("k");
+      expect((await call("gemini-4-argon")).headers.get("authorization")).toBeNull();
       expect((await call("gpt-6-luna")).headers.get("authorization")).toBe("Bearer k");
       expect((await call("mimo-v2.5")).headers.get("authorization")).toBe("Bearer k");
     });
@@ -313,8 +329,8 @@ describe("opencode-go — the session header", () => {
       });
       await drain(provider.createStream(hi, []));
       expect(fetchImpl.mock.calls.map(([url]) => String(url))).toEqual([
-        "https://opencode.ai/zen/go/v1/responses",
-        "https://opencode.ai/zen/go/v1/chat/completions",
+        "https://opencode.ai/inference/go/openai/v1/responses",
+        "https://opencode.ai/inference/go/openai/v1/chat/completions",
       ]);
     });
 

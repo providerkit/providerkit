@@ -479,12 +479,14 @@ export const PROVIDER_PRESETS = {
    * on OpenRouter. `glm-5.3-flash`, `qwen3.8-flash` and `longcat-2.0` fill the
    * schema in, with an image input too.
    *
-   * Go serves three wires, and `routes` picks one from the model id (cc-proxy's
-   * table, from Go's own docs): `minimax-` and `qwen` on Anthropic /messages
-   * (key in `x-api-key`), `gpt-`, `grok-` and `muse-spark-` on /responses, and
-   * everything else on chat completions, `grok-4.5` included. Each model in a
-   * chain resolves its own route, so one preset serves a chain that crosses
-   * wires.
+   * Go serves four wires on its v2 inference base (`https://opencode.ai/inference/go`),
+   * and `routes` picks one from the model id (cc-proxy's table): `minimax-`,
+   * `qwen` and `claude-` on Anthropic /messages (key in `x-api-key`), `gpt-`,
+   * `grok-`, `muse-` and `subq-` on /responses, `gemini-` on the Google wire
+   * (`/v1beta/models/<id>:streamGenerateContent?alt=sse`), and everything else
+   * on chat completions; `grok-4.5` is the one override pinned to chat
+   * completions. Each model in a chain resolves its own route, so one preset
+   * serves a chain that crosses wires.
    *
    * Muse Contributor, measured 2026-09-28 on /responses: text, images, strict
    * JSON Schema, parallel tools and tool-result round trips all passed. It
@@ -500,15 +502,15 @@ export const PROVIDER_PRESETS = {
    */
   "opencode-go": {
     shape: "openai",
-    baseUrl: "https://opencode.ai/zen/go/v1",
+    baseUrl: "https://opencode.ai/inference/go/openai/v1",
     auth: "bearer",
     defaultModel: "deepseek-v4.1-flash",
     sessionHeader: "x-opencode-session",
     routes: [
       {
-        prefixes: ["minimax-", "qwen"],
+        prefixes: ["minimax-", "qwen", "claude-"],
         shape: "anthropic",
-        baseUrl: "https://opencode.ai/zen/go",
+        baseUrl: "https://opencode.ai/inference/go/anthropic",
         auth: "key",
       },
       {
@@ -518,12 +520,19 @@ export const PROVIDER_PRESETS = {
         // wins.
         prefixes: ["grok-4.5"],
         shape: "openai",
-        baseUrl: "https://opencode.ai/zen/go/v1",
+        baseUrl: "https://opencode.ai/inference/go/openai/v1",
       },
       {
-        prefixes: ["gpt-", "grok-", "muse-spark-"],
+        prefixes: ["gpt-", "grok-", "muse-", "subq-"],
         shape: "responses",
-        baseUrl: "https://opencode.ai/zen/go",
+        baseUrl: "https://opencode.ai/inference/go/openai/v1",
+        path: "/responses",
+      },
+      {
+        prefixes: ["gemini-"],
+        shape: "gemini",
+        baseUrl: "https://opencode.ai/inference/go/google/v1beta",
+        auth: "key",
       },
     ],
     // DeepSeek V4.1 Flash 1214, alone: the next key (a second account) and then a
@@ -550,11 +559,12 @@ export const PROVIDER_PRESETS = {
    * does not look like the OpenCode CLI: the factory sends the CLI User-Agent,
    * a `ses_` session + project identity rotated every 30 minutes, b3 and
    * traceparent headers, the captured harness preamble ahead of the caller's
-   * system text, the full CLI tool manifest ahead of the caller's tools, and an
-   * alias for any tool whose name contains `terminal`. Replies are filtered back
-   * to the calls the caller can run, and a stale key's 401 retries once with
-   * `Bearer public`. Anonymous free access needs Bun's fetch TLS fingerprint;
-   * Node and browser fetch are answered 429 FreeUsageLimitError.
+   * system text, the full CLI tool manifest ahead of the caller's tools, and a
+   * snake_case alias for every caller tool (`run_command` for `terminal` names).
+   * Replies are filtered back to the calls the caller can run, and a stale
+   * key's 401 retries once with `Bearer public`. Anonymous free access needs
+   * Bun's fetch TLS fingerprint; Node and browser fetch are answered 429
+   * FreeUsageLimitError.
    *
    * `routes` picks each model's wire from its id: `claude-` and the Qwen
    * `qwen3.8-flash` / `qwen3.7` / `qwen3.6` / `qwen3.5` families on Anthropic
