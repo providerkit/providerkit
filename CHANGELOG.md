@@ -2,6 +2,10 @@
 
 All notable changes to `@providerkit/core` will be documented in this file.
 
+## [0.39.3] - 2026-12-21
+
+- On OpenCode Zen's free models, every caller tool outside the CLI manifest now travels under a snake_case alias (`run_command` for `terminal` names, `<snake>_tool` otherwise, `_2` and up on collisions, 64 characters at most) and is restored in replies, so names that differ from a manifest tool only by case or combine in ways the gate refuses no longer get the request rejected. A caller tool with the same exact name as a manifest tool keeps the manifest's schema, a pinned `toolChoice` follows its tool's alias, and manifest calls still map back to the caller's matching tool with remapped arguments.
+
 ## [0.39.2] - 2026-12-21
 
 - On OpenCode Go, `deepseek-v4.1-flash-fast` now gets `reasoning_effort: "none"` for `none`, like `deepseek-v4.1-flash`, instead of being raised to `low`. The fast id accepts every level and gives 0 reasoning tokens at `none` (measured 2026-12-21).

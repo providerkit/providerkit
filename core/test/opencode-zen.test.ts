@@ -102,7 +102,7 @@ describe("OpenCode Zen harness", () => {
     expect(withOpenCodePreamble(already)).toEqual(already);
   });
 
-  it("sends the full manifest first and drops caller tools whose exact name collides", () => {
+  it("sends the full manifest first, drops exact-name collisions and aliases the rest", () => {
     const harness = applyOpenCodeHarness(
       [{ role: "user", content: "hi" }],
       [tool("read"), tool("Read"), tool("custom")],
@@ -110,27 +110,94 @@ describe("OpenCode Zen harness", () => {
     const manifestNames = OPENCODE_AGENT_TOOLS.map((entry) => entry.name);
     expect(harness.tools.slice(0, manifestNames.length)).toEqual(OPENCODE_AGENT_TOOLS);
     expect(harness.tools.slice(manifestNames.length).map((entry) => entry.name)).toEqual([
-      "Read",
-      "custom",
+      "read_tool",
+      "custom_tool",
     ]);
     expect([...harness.callerToolNames].sort()).toEqual(["Read", "custom", "read"]);
-    expect(harness.aliases).toEqual({});
+    expect(harness.aliases).toEqual({ read_tool: "Read", custom_tool: "custom" });
     expect(harness.toolChoice).toBeUndefined();
   });
 
-  it("aliases terminal-named tools uniquely and retargets a pin to the alias", () => {
+  it("aliases caller tools outside the manifest, including name combinations", () => {
+    const harness = applyOpenCodeHarness(
+      [{ role: "user", content: "hi" }],
+      [
+        tool("ReportFindings"),
+        tool("ScheduleWakeup"),
+        tool("DeferredToolPlaceholder"),
+        tool("HTTPServer"),
+      ],
+      { name: "ScheduleWakeup" },
+    );
+    const extra = harness.tools.slice(OPENCODE_AGENT_TOOLS.length).map((entry) => entry.name);
+    expect(extra).toEqual([
+      "report_findings_tool",
+      "schedule_wakeup_tool",
+      "deferred_tool_placeholder_tool",
+      "http_server_tool",
+    ]);
+    for (const original of [
+      "ReportFindings",
+      "ScheduleWakeup",
+      "DeferredToolPlaceholder",
+      "HTTPServer",
+    ]) {
+      expect(extra).not.toContain(original);
+    }
+    expect(harness.aliases).toEqual({
+      report_findings_tool: "ReportFindings",
+      schedule_wakeup_tool: "ScheduleWakeup",
+      deferred_tool_placeholder_tool: "DeferredToolPlaceholder",
+      http_server_tool: "HTTPServer",
+    });
+    expect(harness.toolChoice).toEqual({ name: "schedule_wakeup_tool" });
+  });
+
+  it("caps aliases at 64 characters and suffixes collisions case-insensitively", () => {
+    const snake =
+      "very_long_tool_name_that_keeps_going_and_going_and_going_past_sixty_four_characters";
+    const harness = applyOpenCodeHarness(
+      [{ role: "user", content: "hi" }],
+      [
+        tool("VeryLongToolNameThatKeepsGoingAndGoingAndGoingPastSixtyFourCharacters"),
+        tool("FOO_TOOL"),
+        tool("Foo"),
+      ],
+    );
+    const extra = harness.tools.slice(OPENCODE_AGENT_TOOLS.length).map((entry) => entry.name);
+    expect(`${snake}_tool`.length).toBeGreaterThan(64);
+    expect(extra[0]).toBe(`${snake}_tool`.slice(0, 64));
+    expect(extra[0]).toHaveLength(64);
+    expect(extra[1]).toBe("foo_tool_tool");
+    expect(extra[2]).toBe("foo_tool_2");
+  });
+
+  it("aliases terminal-named tools as run_command uniquely and retargets a pin to the alias", () => {
     const harness = applyOpenCodeHarness(
       [{ role: "user", content: "hi" }],
       [tool("my_terminal"), tool("run_command"), tool("terminal_2")],
       { name: "terminal_2" },
     );
     const extra = harness.tools.slice(OPENCODE_AGENT_TOOLS.length).map((entry) => entry.name);
-    expect(extra).toEqual(["run_command_2", "run_command", "run_command_3"]);
+    expect(extra).toEqual(["run_command_2", "run_command_tool", "run_command_3"]);
     expect(harness.aliases).toEqual({
       run_command_2: "my_terminal",
+      run_command_tool: "run_command",
       run_command_3: "terminal_2",
     });
     expect(harness.toolChoice).toEqual({ name: "run_command_3" });
+  });
+
+  it("aliases a caller tool that differs from a manifest name only by case", () => {
+    const harness = applyOpenCodeHarness(
+      [{ role: "user", content: "hi" }],
+      [tool("read"), tool("Read")],
+      { name: "Read" },
+    );
+    const extra = harness.tools.slice(OPENCODE_AGENT_TOOLS.length).map((entry) => entry.name);
+    expect(extra).toEqual(["read_tool"]);
+    expect(harness.aliases).toEqual({ read_tool: "Read" });
+    expect(harness.toolChoice).toEqual({ name: "read_tool" });
   });
 });
 
@@ -226,6 +293,74 @@ describe("OpenCode Zen tool mapping and reply filter", () => {
       filter.push(delta([{ index: 1, id: "b", name: "read", arguments: '{"path":"x"}' }])),
     ).toEqual([]);
     expect(filter.push(finish())).toEqual([{ type: "finish", finishReason: "tool_calls" }]);
+  });
+
+  it("restores aliased caller tools in the reply and still runs them by their original name", () => {
+    const harness = applyOpenCodeHarness(
+      [{ role: "user", content: "hi" }],
+      [tool("ReportFindings"), tool("ScheduleWakeup"), tool("Read")],
+    );
+    const filter = createOpenCodeReplyFilter({
+      callerToolNames: harness.callerToolNames,
+      aliases: harness.aliases,
+    });
+    expect(
+      filter.push(
+        delta([
+          { index: 0, id: "a", name: "report_findings_tool", arguments: '{"findings":[]}' },
+          { index: 1, id: "b", name: "ScheduleWakeup", arguments: '{"delaySeconds":60}' },
+          { index: 2, id: "c", name: "read_tool", arguments: '{"file_path":"a"}' },
+        ]),
+      ),
+    ).toEqual([
+      {
+        type: "delta",
+        toolCalls: [
+          { index: 0, id: "a", name: "ReportFindings" },
+          { index: 0, arguments: '{"findings":[]}' },
+          { index: 1, id: "b", name: "ScheduleWakeup" },
+          { index: 1, arguments: '{"delaySeconds":60}' },
+          { index: 2, id: "c", name: "Read" },
+          { index: 2, arguments: '{"file_path":"a"}' },
+        ],
+      },
+    ]);
+    expect(filter.push(finish())).toEqual([{ type: "finish", finishReason: "tool_calls" }]);
+  });
+
+  it("maps a manifest call and its alias onto a caller tool whose case collided", () => {
+    const harness = applyOpenCodeHarness(
+      [{ role: "user", content: "hi" }],
+      [tool("read"), tool("Read")],
+      { name: "Read" },
+    );
+    expect(harness.aliases).toEqual({ read_tool: "Read" });
+    const filter = createOpenCodeReplyFilter({
+      callerToolNames: harness.callerToolNames,
+      aliases: harness.aliases,
+      toolChoice: { name: "Read" },
+    });
+    expect(
+      filter.push(
+        delta([
+          { index: 0, id: "c1", name: "read", arguments: '{"path":"a"}' },
+          { index: 1, id: "c2", name: "read_tool", arguments: '{"file_path":"b"}' },
+        ]),
+      ),
+    ).toEqual([
+      {
+        type: "delta",
+        toolCalls: [
+          { index: 0, id: "c1", name: "Read" },
+          { index: 1, id: "c2", name: "Read" },
+          { index: 1, arguments: '{"file_path":"b"}' },
+        ],
+      },
+    ]);
+    expect(filter.push(finish())).toEqual([
+      { type: "delta", toolCalls: [{ index: 0, arguments: '{"file_path":"a"}' }] },
+      { type: "finish", finishReason: "tool_calls" },
+    ]);
   });
 
   it("drops every call for a callerless request and turns tool_calls into stop", () => {

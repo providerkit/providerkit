@@ -567,7 +567,7 @@ describe("opencode-go — the session header", () => {
       const names = (sentBody.tools as Array<{ function: { name: string } }>).map(
         (entry) => entry.function.name,
       );
-      expect(names).toEqual([...OPENCODE_AGENT_TOOLS.map((entry) => entry.name), "Read"]);
+      expect(names).toEqual([...OPENCODE_AGENT_TOOLS.map((entry) => entry.name), "read_tool"]);
       const calls = chunks.flatMap((chunk) =>
         chunk.type === "delta" ? (chunk.toolCalls ?? []) : [],
       );

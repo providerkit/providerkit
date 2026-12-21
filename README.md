@@ -151,7 +151,8 @@ Free models (`big-pickle` and every `-free` id) get the OpenCode CLI framing the
 the CLI User-Agent and identity headers (a `ses_` session pair rotated every 30 minutes, b3 and
 traceparent), the captured harness preamble ahead of your system prompt, the full CLI tool
 manifest ahead of your tools, and a reply filter that keeps only calls you can run (manifest
-names are mapped back to yours, and `terminal`-named tools travel as `run_command`). Anonymous
+names are mapped back to yours, and every tool you declare travels under a snake_case alias,
+`run_command` for `terminal` names, and is restored in the reply). Anonymous
 free calls need Bun's fetch TLS fingerprint: Node's fetch gets `429 FreeUsageLimitError` unless an
 OpenCode key is set. You can also sign in with `createAuthFlow("opencode-zen", host)` from
 `@providerkit/core/auth`.
