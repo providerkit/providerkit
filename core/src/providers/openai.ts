@@ -357,8 +357,9 @@ export function effortParams(
  * - DeepSeek V4 takes `low` to `max`. `none` gets `low`, its least.
  * - DeepSeek V4.1 Flash (`deepseek-v4.1-flash`, the 1214 snapshot) takes every
  *   level, `none` included: 0 reasoning tokens at `none` and 24 to 81 at the
- *   rest, three calls per level on 2026-12-17. Only this exact id: its `-fast`
- *   and `-ultra-fast` variants were not measured.
+ *   rest, three calls per level on 2026-12-17. Its `-fast` serving
+ *   (`deepseek-v4.1-flash-fast`) accepts every level too and gives 0 reasoning
+ *   tokens at `none` (measured 2026-12-21; `-ultra-fast` was not measured).
  * - MiMo takes `low`, `medium` and `high`, and `none` (measured 2026-09-27 on
  *   `mimo-v2.6-flash`; cc-proxy maps it to `low` instead).
  * - Every other Go chat model gets the OpenAI spelling, as before.
@@ -376,7 +377,7 @@ function goEffortParams(effort: Effort, model = ""): Record<string, unknown> {
   if (/glm-5[-.p]?[23]/.test(id)) {
     return level(effort === "max" ? "max" : "high");
   }
-  if (id === "deepseek-v4.1-flash") return level(effort);
+  if (id === "deepseek-v4.1-flash" || id === "deepseek-v4.1-flash-fast") return level(effort);
   if (id.includes("deepseek-v4") || id.includes("minimax")) {
     return level(effort === "none" ? "low" : effort);
   }
