@@ -5,7 +5,7 @@ All notable changes to `@providerkit/core` will be documented in this file.
 ## [0.39.4] - 2026-12-22
 
 - `createDeepgramSpeechProvider` now sends Flux voices (`flux-bianca-pt`) to `POST /v2/speak`, the only route that serves them. Aura and Aura-2 stay on `/v1/speak`. The voice id decides, so a call's `voice` can switch between them.
-- `listDeepgramVoices` now lists Flux voices first (`GET /v2/models`, 349 on this date, 18 in Portuguese), then Aura (`GET /v1/models`). `voices[0]` is therefore a Flux voice, in whatever language comes first: pick by `languages`. A server that answers 404 for the v2 catalog lists what v1 holds, as before. The catalogs were read live; the Flux speech route is built from Deepgram's documentation, not from a live call.
+- `listDeepgramVoices` now lists Flux voices too (`GET /v2/models`, 349 on this date, 18 in Portuguese), after the Aura ones it already listed (`GET /v1/models`). A reply that is not JSON, such as a proxy's HTML page, is now an `invalid` `ProviderError` instead of a raw `SyntaxError` that quotes the page. A server that answers 404 for the v2 catalog lists what v1 holds, as before. The catalogs were read live; the Flux speech route is built from Deepgram's documentation, not from a live call.
 
 ## [0.39.3] - 2026-12-21
 

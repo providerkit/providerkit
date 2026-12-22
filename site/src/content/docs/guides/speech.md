@@ -256,14 +256,15 @@ import { createDeepgramSpeechProvider, listDeepgramVoices } from "@providerkit/c
 
 const voices = await listDeepgramVoices({ apiKey });
 const english = voices.find((voice) => voice.languages.includes("en"));
+if (!english) throw new Error("No English voice");
 const speech = createDeepgramSpeechProvider({ apiKey, model: english.id });
 const { bytes } = await speech.synthesize({ text: "Click Settings." });
 ```
 
 Deepgram names its voices as model ids (`flux-haley-en`, `aura-2-thalia-en`), and the package
 ships none of them. Flux is Deepgram's current model and the one with Portuguese voices
-(`flux-bianca-pt`). `listDeepgramVoices` reads the live catalogs, Flux from `GET /v2/models` and
-then Aura from `GET /v1/models` (the `tts` half only),
+(`flux-bianca-pt`). `listDeepgramVoices` reads the live catalogs, Aura from `GET /v1/models` and
+then Flux from `GET /v2/models` (the `tts` half only),
 with each voice's model family, languages, accent, tags, use cases and, when there is one,
 `sampleUrl`: a short sample you can put straight into `<audio src>` (only `https:` URLs up to
 2,048 characters with no user name or password are kept). `model` is required and has no

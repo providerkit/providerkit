@@ -461,31 +461,21 @@ const flux = {
 };
 
 describe("listDeepgramVoices", () => {
-  it("lists Flux from v2, then Aura from v1, with the key as a Token", async () => {
+  it("lists Aura from v1, then Flux from v2, with the key as a Token", async () => {
     const { calls, fetchImpl } = catalogs({
       v1: () => Response.json(catalog),
       v2: () => Response.json(flux),
     });
     const voices = await listDeepgramVoices({ apiKey: "sk_test", fetchImpl });
     expect(calls.map(({ url }) => url)).toEqual([
-      "https://api.deepgram.com/v2/models",
       "https://api.deepgram.com/v1/models",
+      "https://api.deepgram.com/v2/models",
     ]);
     for (const { init } of calls) {
       expect(sentHeaders(init)?.authorization).toBe("Token sk_test");
       expect(init?.redirect).toBe("error");
     }
     expect(voices).toEqual([
-      {
-        id: "flux-bianca-pt",
-        name: "Bianca",
-        architecture: "flux-tts",
-        languages: ["pt", "pt-BR"],
-        accent: "Brazilian",
-        tags: ["feminine"],
-        useCases: ["Narration"],
-        sampleUrl: "https://cdn.example/bianca.mp3",
-      },
       {
         id: "aura-2-agathe-fr",
         name: "Agathe",
@@ -513,6 +503,16 @@ describe("listDeepgramVoices", () => {
         tags: [],
         useCases: [],
       },
+      {
+        id: "flux-bianca-pt",
+        name: "Bianca",
+        architecture: "flux-tts",
+        languages: ["pt", "pt-BR"],
+        accent: "Brazilian",
+        tags: ["feminine"],
+        useCases: ["Narration"],
+        sampleUrl: "https://cdn.example/bianca.mp3",
+      },
     ]);
   });
 
@@ -534,6 +534,23 @@ describe("listDeepgramVoices", () => {
     expect(
       await failureOf(listDeepgramVoices({ apiKey: "k", fetchImpl: refused.fetchImpl })),
     ).toMatchObject({ kind: "auth", status: 401 });
+  });
+
+  it("stops the other catalog when one fails, and hides a page that is not JSON", async () => {
+    let stopped = false;
+    const fetchImpl: FetchLike = (url, init) =>
+      String(url).endsWith("/v2/models")
+        ? new Promise((_, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              stopped = true;
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          })
+        : Promise.resolve(new Response("VENDOR<!doctype html>"));
+    const error = await failureOf(listDeepgramVoices({ apiKey: "k", fetchImpl }));
+    expect(error).toMatchObject({ kind: "invalid", shouldRetry: false });
+    expect(everythingAbout(error)).not.toContain("VENDOR");
+    expect(stopped).toBe(true);
   });
 
   it("keeps a sample URL only when a page can play it as it is", async () => {

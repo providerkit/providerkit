@@ -184,6 +184,11 @@ function strings(value: unknown): string[] {
 
 /** Kind, status and retry timing survive; the vendor's words, body and URL do not. */
 function redacted(provider: string, baseUrl: string, error: unknown): unknown {
+  // The parser quotes the body it could not read, such as a proxy's HTML page.
+  if (error instanceof SyntaxError)
+    return new ProviderError(provider, "invalid", `${provider}: the voice list was not JSON`, {
+      shouldRetry: false,
+    });
   if (!(error instanceof ProviderError)) return error;
   if (error.kind === "network")
     return new ProviderError(provider, "network", `no response from ${new URL(baseUrl).origin}`);
@@ -198,8 +203,8 @@ function redacted(provider: string, baseUrl: string, error: unknown): unknown {
 }
 
 /**
- * The text-to-speech voices Deepgram serves now, Flux first (`GET /v2/models`), then Aura
- * (`GET /v1/models`); `tts` only, `stt` is the transcription catalog. Nothing is hardcoded. Each
+ * The text-to-speech voices Deepgram serves now: Aura (`GET /v1/models`), then Flux
+ * (`GET /v2/models`); `tts` only, `stt` is the transcription catalog. Nothing is hardcoded. Each
  * voice comes with its model family, languages, accent, tags, use cases and, when there is one, a
  * sample URL a page can play as it is. A server with no v2 catalog (404), such as an older
  * self-hosted one, lists what v1 holds. Failures throw a `ProviderError` the way a speech call
@@ -228,17 +233,22 @@ export async function listDeepgramVoices(config: {
     );
     return Array.isArray(page?.tts) ? page.tts : [];
   };
-  const pages = await withDeadline(provider, LIST_TIMEOUT_MS, config.signal, (signal) =>
-    Promise.all([
+  // One catalog's failure ends the list, so the other request has no reason to go on.
+  const settled = new AbortController();
+  const pages = await withDeadline(provider, LIST_TIMEOUT_MS, config.signal, (deadline) => {
+    const signal = AbortSignal.any([deadline, settled.signal]);
+    return Promise.all([
+      catalog("/v1/models", signal),
       catalog("/v2/models", signal).catch((error: unknown) => {
         if (error instanceof ProviderError && error.status === 404) return [];
         throw error;
       }),
-      catalog("/v1/models", signal),
-    ]),
-  ).catch((error: unknown) => {
-    throw redacted(provider, baseUrl, error);
-  });
+    ]);
+  })
+    .catch((error: unknown) => {
+      throw redacted(provider, baseUrl, error);
+    })
+    .finally(() => settled.abort());
   const voices: DeepgramVoice[] = [];
   const seen = new Set<string>();
   for (const raw of pages.flat()) {
