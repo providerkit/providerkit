@@ -215,6 +215,27 @@ describe("Deepgram speech", () => {
     expect(result).toMatchObject({ model: "aura-2-zeus-en", voice: "aura-2-zeus-en" });
   });
 
+  it("sends a Flux voice to v2, as the default or for one call, and Aura to v1", async () => {
+    const { calls, fetchImpl } = fake(() => audio(wav()));
+    await deepgram(fetchImpl, { model: "flux-bianca-pt" }).synthesize({ text: "Oi." });
+    await deepgram(fetchImpl).synthesize({ text: "Oi.", voice: "flux-bianca-pt" });
+    await deepgram(fetchImpl, { model: "flux-bianca-pt" }).synthesize({
+      text: "Hi.",
+      voice: "aura-2-thalia-en",
+    });
+    expect(calls.map(({ url }) => new URL(url).pathname)).toEqual([
+      "/v2/speak",
+      "/v2/speak",
+      "/v1/speak",
+    ]);
+    expect(params(calls[0]!.url)).toEqual({
+      model: "flux-bianca-pt",
+      encoding: "linear16",
+      container: "wav",
+      sample_rate: "24000",
+    });
+  });
+
   it("labels Deepgram's streaming WAV as wav, with no numbers its header cannot back", async () => {
     const { fetchImpl } = fake(() => audio(streamingWav()));
     const result = await deepgram(fetchImpl).synthesize({ text: "Hello." });
@@ -411,15 +432,49 @@ const catalog = {
   ],
 };
 
+/** One reply per catalog path, as the live API gives them. */
+function catalogs(replies: { v1: () => Response; v2: () => Response }) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const fetchImpl: FetchLike = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, init });
+    return url.includes("/v2/") ? replies.v2() : replies.v1();
+  };
+  return { calls, fetchImpl };
+}
+const flux = {
+  tts: [
+    {
+      name: "bianca",
+      canonical_name: "flux-bianca-pt",
+      architecture: "flux-tts",
+      languages: ["pt", "pt-BR"],
+      metadata: {
+        accent: "Brazilian",
+        display_name: "Bianca",
+        sample: "https://cdn.example/bianca.mp3",
+        tags: ["feminine"],
+        use_cases: ["Narration"],
+      },
+    },
+  ],
+};
+
 describe("listDeepgramVoices", () => {
-  it("reads the tts catalog from GET /v1/models, with the key as a Token", async () => {
-    const { calls, fetchImpl } = fake(() => Response.json(catalog));
+  it("lists Aura from v1, then Flux from v2, with the key as a Token", async () => {
+    const { calls, fetchImpl } = catalogs({
+      v1: () => Response.json(catalog),
+      v2: () => Response.json(flux),
+    });
     const voices = await listDeepgramVoices({ apiKey: "sk_test", fetchImpl });
-    expect(calls).toHaveLength(1);
-    const url = new URL(calls[0]!.url);
-    expect(url.origin + url.pathname).toBe("https://api.deepgram.com/v1/models");
-    expect(sentHeaders(calls[0]!.init)?.authorization).toBe("Token sk_test");
-    expect(calls[0]!.init?.redirect).toBe("error");
+    expect(calls.map(({ url }) => url)).toEqual([
+      "https://api.deepgram.com/v1/models",
+      "https://api.deepgram.com/v2/models",
+    ]);
+    for (const { init } of calls) {
+      expect(sentHeaders(init)?.authorization).toBe("Token sk_test");
+      expect(init?.redirect).toBe("error");
+    }
     expect(voices).toEqual([
       {
         id: "aura-2-agathe-fr",
@@ -448,7 +503,54 @@ describe("listDeepgramVoices", () => {
         tags: [],
         useCases: [],
       },
+      {
+        id: "flux-bianca-pt",
+        name: "Bianca",
+        architecture: "flux-tts",
+        languages: ["pt", "pt-BR"],
+        accent: "Brazilian",
+        tags: ["feminine"],
+        useCases: ["Narration"],
+        sampleUrl: "https://cdn.example/bianca.mp3",
+      },
     ]);
+  });
+
+  it("lists v1 alone when the server has no v2 catalog, and fails on any other v2 error", async () => {
+    const missing = catalogs({
+      v1: () => Response.json(catalog),
+      v2: () => new Response("Not found", { status: 404 }),
+    });
+    const voices = await listDeepgramVoices({ apiKey: "k", fetchImpl: missing.fetchImpl });
+    expect(voices.map(({ id }) => id)).toEqual([
+      "aura-2-agathe-fr",
+      "aura-2-amalthea-en",
+      "aura-2-zeus-en",
+    ]);
+    const refused = catalogs({
+      v1: () => Response.json(catalog),
+      v2: () => failure(401, "INVALID_AUTH", "Invalid credentials."),
+    });
+    expect(
+      await failureOf(listDeepgramVoices({ apiKey: "k", fetchImpl: refused.fetchImpl })),
+    ).toMatchObject({ kind: "auth", status: 401 });
+  });
+
+  it("stops the other catalog when one fails, and hides a page that is not JSON", async () => {
+    let stopped = false;
+    const fetchImpl: FetchLike = (url, init) =>
+      String(url).endsWith("/v2/models")
+        ? new Promise((_, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              stopped = true;
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          })
+        : Promise.resolve(new Response("VENDOR<!doctype html>"));
+    const error = await failureOf(listDeepgramVoices({ apiKey: "k", fetchImpl }));
+    expect(error).toMatchObject({ kind: "invalid", shouldRetry: false });
+    expect(everythingAbout(error)).not.toContain("VENDOR");
+    expect(stopped).toBe(true);
   });
 
   it("keeps a sample URL only when a page can play it as it is", async () => {

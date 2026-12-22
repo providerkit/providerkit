@@ -2,6 +2,11 @@
 
 All notable changes to `@providerkit/core` will be documented in this file.
 
+## [0.39.4] - 2026-12-22
+
+- `createDeepgramSpeechProvider` now sends Flux voices (`flux-bianca-pt`) to `POST /v2/speak`, the only route that serves them. Aura and Aura-2 stay on `/v1/speak`. The voice id decides, so a call's `voice` can switch between them.
+- `listDeepgramVoices` now lists Flux voices too (`GET /v2/models`, 349 on this date, 18 in Portuguese), after the Aura ones it already listed (`GET /v1/models`). A reply that is not JSON, such as a proxy's HTML page, is now an `invalid` `ProviderError` instead of a raw `SyntaxError` that quotes the page. A server that answers 404 for the v2 catalog lists what v1 holds, as before. The catalogs were read live; the Flux speech route is built from Deepgram's documentation, not from a live call.
+
 ## [0.39.3] - 2026-12-21
 
 - On OpenCode Zen's free models, every caller tool outside the CLI manifest now travels under a snake_case alias (`run_command` for `terminal` names, `<snake>_tool` otherwise, `_2` and up on collisions, 64 characters at most) and is restored in replies, so names that differ from a manifest tool only by case or combine in ways the gate refuses no longer get the request rejected. A caller tool with the same exact name as a manifest tool keeps the manifest's schema, a pinned `toolChoice` follows its tool's alias, and manifest calls still map back to the caller's matching tool with remapped arguments.
