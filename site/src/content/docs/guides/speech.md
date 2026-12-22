@@ -255,19 +255,24 @@ Deepgram is not a chat preset either, so it has its own constructor:
 import { createDeepgramSpeechProvider, listDeepgramVoices } from "@providerkit/core/speech";
 
 const voices = await listDeepgramVoices({ apiKey });
-const speech = createDeepgramSpeechProvider({ apiKey, model: voices[0].id });
+const english = voices.find((voice) => voice.languages.includes("en"));
+const speech = createDeepgramSpeechProvider({ apiKey, model: english.id });
 const { bytes } = await speech.synthesize({ text: "Click Settings." });
 ```
 
-Deepgram names its voices as model ids (`aura-2-thalia-en`), and the package ships none of
-them. `listDeepgramVoices` reads the live catalog from `GET /v1/models` (the `tts` half only),
+Deepgram names its voices as model ids (`flux-haley-en`, `aura-2-thalia-en`), and the package
+ships none of them. Flux is Deepgram's current model and the one with Portuguese voices
+(`flux-bianca-pt`). `listDeepgramVoices` reads the live catalogs, Flux from `GET /v2/models` and
+then Aura from `GET /v1/models` (the `tts` half only),
 with each voice's model family, languages, accent, tags, use cases and, when there is one,
 `sampleUrl`: a short sample you can put straight into `<audio src>` (only `https:` URLs up to
 2,048 characters with no user name or password are kept). `model` is required and has no
 default; a call can name another voice with `voice`, which becomes the `model` query value
-Deepgram receives.
+Deepgram receives. The catalogs answer any key, even a wrong one (checked live on 2026-12-22):
+only a speech call tells you the key works.
 
-It sends `POST /v1/speak` with the key as `Authorization: Token` and `{ text }` as the body.
+It sends `POST /v2/speak` for a `flux-` voice and `POST /v1/speak` for the others, with the key
+as `Authorization: Token` and `{ text }` as the body.
 The encoding settings are always sent, because Deepgram's own default when they are absent is
 mp3 (checked live on 2026-12-20), not the WAV this package promises:
 
@@ -288,10 +293,11 @@ and duration measured, or decode the WAV yourself.
 Deepgram accepts up to 2,000 characters per request and answers HTTP 413 past it, so
 `maxInputChars` defaults to 2,000 here. A voice the project cannot use answers 403 and is
 classified as `model`: the fix is another voice. Deepgram bills per character and states no
-usage, so `characters` is the number to bill by and `usage` stays empty. The live catalog on
-2026-12-20 held 104 voices in English, Spanish, German, Dutch, French, Italian and Japanese;
-it had no Portuguese voice. Read from Deepgram's reference and checked with real requests
-that day.
+usage, so `characters` is the number to bill by and `usage` stays empty. The live catalogs on
+2026-12-22 held 349 Flux voices, 18 of them in Portuguese, and 104 Aura voices in English,
+Spanish, German, Dutch, French, Italian and Japanese. Aura speech was checked with real requests
+on 2026-12-20. The Flux speech route is built from Deepgram's docs: no live Flux call has been
+made with a real key.
 
 ## Check the wire with a real key
 

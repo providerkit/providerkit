@@ -1,8 +1,9 @@
-// The Deepgram speech wire: POST {base}/v1/speak, JSON in, audio bytes out, billed per
-// character. One request per call; speech-core.ts says why. Deepgram is not a chat preset, so
-// it has its own constructor instead of a preset row, as ElevenLabs does. Deepgram names its
-// voices as model ids (`aura-2-thalia-en`): there is no default here, and
-// `listDeepgramVoices` reads the live catalog from `GET /v1/models`.
+// The Deepgram speech wire: POST {base}/v2/speak for Flux voices, {base}/v1/speak for Aura, JSON
+// in, audio bytes out, billed per character. One request per call; speech-core.ts says why.
+// Deepgram is not a chat preset, so it has its own constructor instead of a preset row, as
+// ElevenLabs does. Deepgram names its voices as model ids (`flux-haley-en`, `aura-2-thalia-en`):
+// there is no default here, and `listDeepgramVoices` reads the live catalogs: Flux from
+// `GET /v2/models`, Aura from `GET /v1/models`.
 import { attributionHeaders, type Attribution } from "../attribution.ts";
 import { ProviderError } from "../errors.ts";
 import {
@@ -24,8 +25,8 @@ import { apiUrl, getJson, postBytes, withDeadline, type FetchLike } from "../tra
 
 export interface DeepgramSpeechConfig extends SpeechLimits, Attribution {
   apiKey: string;
-  /** The voice model, such as one `listDeepgramVoices` returned (`aura-2-thalia-en`). No
-   *  default is shipped: Deepgram's catalog changes without a release here, and a call can
+  /** The voice model, such as one `listDeepgramVoices` returned (`flux-haley-en`,
+   *  `aura-2-thalia-en`). No default is shipped: Deepgram's catalog changes without a release here, and a call can
    *  name another voice in `request.voice`. */
   model: string;
   /** Default `https://api.deepgram.com`. A self-hosted Deepgram is passed whole. */
@@ -41,6 +42,9 @@ export interface DeepgramSpeechConfig extends SpeechLimits, Attribution {
  *  The live API answers "Input text exceeds maximum character limit of 2000." (2026-12-20). */
 export const DEEPGRAM_MAX_INPUT_CHARS = 2_000;
 const DEFAULT_BASE = "https://api.deepgram.com";
+
+/** Flux voices answer only on v2, Aura and Aura-2 only on v1. The voice id names its family. */
+const speakPath = (voice: string) => (voice.startsWith("flux-") ? "/v2/speak" : "/v1/speak");
 
 // What each format asks for. Sent in full on every call: Deepgram's own default when nothing
 // is named is mp3 (checked live on 2026-12-20), not the WAV this package promises. A rate is
@@ -83,7 +87,7 @@ export function createDeepgramSpeechProvider(config: DeepgramSpeechConfig): Spee
         formats: FORMATS,
       });
       return synthesizeOnce(provider, limits.timeoutMs, request, async (signal) => {
-        const url = new URL(apiUrl(baseUrl, "/v1/speak"));
+        const url = new URL(apiUrl(baseUrl, speakPath(voice)));
         url.searchParams.set("model", voice);
         for (const [key, value] of Object.entries(FORMAT[format])) {
           url.searchParams.set(key, String(value));
@@ -144,7 +148,7 @@ export interface DeepgramVoice {
   id: string;
   /** The display name when Deepgram sends one, else the short name, else the id. */
   name: string;
-  /** The model family, such as "aura" or "aura-2". */
+  /** The model family, such as "flux-tts" or "aura-2". */
   architecture?: string;
   languages: string[];
   accent?: string;
@@ -194,11 +198,13 @@ function redacted(provider: string, baseUrl: string, error: unknown): unknown {
 }
 
 /**
- * The text-to-speech voices a Deepgram key can use, through `GET /v1/models` (`tts` only;
- * `stt` is the transcription catalog). Nothing is hardcoded: the list is whatever Deepgram
- * serves now, each with its model family, languages, accent, tags, use cases and, when
- * there is one, a sample URL a page can play as it is. Throws a `ProviderError` the way a
- * speech call does: a wrong key is `auth`.
+ * The text-to-speech voices Deepgram serves now, Flux first (`GET /v2/models`), then Aura
+ * (`GET /v1/models`); `tts` only, `stt` is the transcription catalog. Nothing is hardcoded. Each
+ * voice comes with its model family, languages, accent, tags, use cases and, when there is one, a
+ * sample URL a page can play as it is. A server with no v2 catalog (404), such as an older
+ * self-hosted one, lists what v1 holds. Failures throw a `ProviderError` the way a speech call
+ * does, but a list is no proof that the key works: Deepgram's catalogs answered a wrong key on
+ * 2026-12-22.
  */
 export async function listDeepgramVoices(config: {
   apiKey: string;
@@ -209,23 +215,33 @@ export async function listDeepgramVoices(config: {
   const provider = "speech:deepgram";
   checkApiKey(provider, config.apiKey, true);
   const baseUrl = config.baseUrl ?? DEFAULT_BASE;
-  const page = asRecord(
-    await withDeadline(provider, LIST_TIMEOUT_MS, config.signal, (signal) =>
-      getJson({
-        url: apiUrl(baseUrl, "/v1/models"),
+  const catalog = async (path: string, signal: AbortSignal): Promise<unknown[]> => {
+    const page = asRecord(
+      await getJson({
+        url: apiUrl(baseUrl, path),
         headers: { authorization: `Token ${config.apiKey}` },
         provider,
         redirect: "error",
         signal,
         ...(config.fetchImpl ? { fetchImpl: config.fetchImpl } : {}),
       }),
-    ).catch((error: unknown) => {
-      throw redacted(provider, baseUrl, error);
-    }),
-  );
+    );
+    return Array.isArray(page?.tts) ? page.tts : [];
+  };
+  const pages = await withDeadline(provider, LIST_TIMEOUT_MS, config.signal, (signal) =>
+    Promise.all([
+      catalog("/v2/models", signal).catch((error: unknown) => {
+        if (error instanceof ProviderError && error.status === 404) return [];
+        throw error;
+      }),
+      catalog("/v1/models", signal),
+    ]),
+  ).catch((error: unknown) => {
+    throw redacted(provider, baseUrl, error);
+  });
   const voices: DeepgramVoice[] = [];
   const seen = new Set<string>();
-  for (const raw of Array.isArray(page?.tts) ? page.tts : []) {
+  for (const raw of pages.flat()) {
     const entry = asRecord(raw);
     const id = str(entry?.canonical_name);
     if (!id || seen.has(id)) continue;
